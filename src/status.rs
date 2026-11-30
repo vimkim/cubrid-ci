@@ -6,11 +6,12 @@ use crate::cli::StatusArgs;
 use crate::error::AppError;
 
 pub fn execute(args: &StatusArgs, json: bool) -> AppError {
-    let mut command = Command::new("cubrid-pr-status");
+    let mut command = Command::new(crate::tools::cubrid_pr_status());
     command.args(delegated_args(args, json));
     let error = command.exec();
     AppError::Input(format!(
-        "failed to execute cubrid-pr-status; install it and ensure it is on PATH: {error}"
+        "failed to execute cubrid-pr-status; {}: {error}",
+        crate::tools::cubrid_pr_status_hint()
     ))
 }
 

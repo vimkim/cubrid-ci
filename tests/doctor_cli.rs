@@ -36,8 +36,10 @@ fn doctor_reports_missing_status_dependency_independently() {
     let commands = tempfile::tempdir().unwrap();
     write_command(commands.path(), "gh", "exit 0");
     let evidence_root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
 
     let output = doctor(commands.path(), evidence_root.path())
+        .env("HOME", home.path())
         .output()
         .unwrap();
 
@@ -47,6 +49,41 @@ fn doctor_reports_missing_status_dependency_independently() {
     assert_eq!(check_state(&result, "cubrid-pr-status"), "failing");
     assert_eq!(check_state(&result, "gh"), "healthy");
     assert_eq!(check_state(&result, "gh-auth"), "healthy");
+}
+
+#[test]
+fn doctor_finds_status_dependency_in_home_bin_under_minimal_path() {
+    let commands = tempfile::tempdir().unwrap();
+    write_command(commands.path(), "gh", "exit 0");
+    let home = tempfile::tempdir().unwrap();
+    let home_bin = home.path().join("my-cubrid/bin");
+    fs::create_dir_all(&home_bin).unwrap();
+    write_command(&home_bin, "cubrid-pr-status", "exit 0");
+    let evidence_root = tempfile::tempdir().unwrap();
+
+    let output = doctor(commands.path(), evidence_root.path())
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", commands.path().display()),
+        )
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(check_state(&result, "cubrid-pr-status"), "healthy");
+    let detail = result["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["name"] == "cubrid-pr-status")
+        .unwrap()["detail"]
+        .as_str()
+        .unwrap();
+    assert!(
+        detail.contains("my-cubrid/bin/cubrid-pr-status"),
+        "{detail}"
+    );
 }
 
 #[test]

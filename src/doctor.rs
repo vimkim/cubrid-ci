@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -37,7 +38,7 @@ impl DoctorResult {
     pub async fn run(config: ResolvedConfig) -> Self {
         let mut checks = vec![command_check(
             "cubrid-pr-status",
-            "cubrid-pr-status",
+            crate::tools::cubrid_pr_status(),
             &["--help"],
         )];
         checks.push(command_check("gh", "gh", &["--version"]));
@@ -99,7 +100,12 @@ impl CheckState {
     }
 }
 
-fn command_check(name: &'static str, command: &str, args: &[&str]) -> DoctorCheck {
+fn command_check(
+    name: &'static str,
+    command: impl AsRef<std::ffi::OsStr>,
+    args: &[&str],
+) -> DoctorCheck {
+    let command = command.as_ref();
     let result = Command::new(command)
         .args(args)
         .stdin(Stdio::null())
@@ -110,7 +116,11 @@ fn command_check(name: &'static str, command: &str, args: &[&str]) -> DoctorChec
         Ok(status) if status.success() => DoctorCheck {
             name,
             state: CheckState::Healthy,
-            detail: "available".to_owned(),
+            detail: if Path::new(command).components().count() > 1 {
+                format!("available at {}", Path::new(command).display())
+            } else {
+                "available".to_owned()
+            },
         },
         Ok(status) => DoctorCheck {
             name,

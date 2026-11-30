@@ -565,7 +565,7 @@ pub(crate) fn validate_full_sha(value: &str) -> Result<String, AppError> {
 }
 
 fn status_snapshot(pr: Option<&str>) -> Result<StatusSnapshot, AppError> {
-    let mut command = Command::new("cubrid-pr-status");
+    let mut command = Command::new(crate::tools::cubrid_pr_status());
     command.args(["--json", "--history", "0"]);
     if let Some(pr) = pr {
         command.arg(canonical_pr(pr)?);
@@ -606,7 +606,8 @@ fn bounded_status_output(command: &mut Command) -> Result<StatusOutput, AppError
         .spawn()
         .map_err(|error| {
             AppError::Input(format!(
-                "failed to execute cubrid-pr-status; install it and ensure it is on PATH: {error}"
+                "failed to execute cubrid-pr-status; {}: {error}",
+                crate::tools::cubrid_pr_status_hint()
             ))
         })?;
     let stdout = child.stdout.take().expect("status stdout is piped");

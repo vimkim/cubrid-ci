@@ -90,8 +90,10 @@ printf '%s\n' "$@"
 #[test]
 fn missing_status_dependency_is_structured_in_json_mode() {
     let commands = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
 
     let output = cubrid_ci(commands.path())
+        .env("HOME", home.path())
         .args(["status", "--json"])
         .output()
         .unwrap();
