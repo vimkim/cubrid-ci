@@ -2069,15 +2069,59 @@ fn retain_job_pages(job_pages: &[(String, Vec<u8>)], provider_raw: &Path) -> Res
     Ok(())
 }
 
+/// Page sizes tried, in order, when listing a run's jobs. GitHub's jobs API can
+/// persistently return HTTP 502 for large pages of big rerun runs, while smaller
+/// pages of the same listing succeed.
+const JOB_PAGE_SIZES: [u64; 3] = [100, 50, 25];
+const MAX_JOB_RECORDS: u64 = 10_000;
+
 fn load_jobs(run_id: u64) -> Result<LoadedJobs, AppError> {
+    load_jobs_with(run_id, gh_output)
+}
+
+fn load_jobs_with(
+    run_id: u64,
+    mut fetch: impl FnMut(&str) -> Result<Vec<u8>, AppError>,
+) -> Result<LoadedJobs, AppError> {
+    let mut failures = Vec::new();
+    for (index, &per_page) in JOB_PAGE_SIZES.iter().enumerate() {
+        match load_jobs_paged(run_id, per_page, &mut fetch) {
+            Ok(loaded) => return Ok(loaded),
+            Err(error @ (AppError::Remote(_) | AppError::Oversized(_)))
+                if index + 1 < JOB_PAGE_SIZES.len() =>
+            {
+                failures.push(format!("per_page={per_page}: {error}"));
+            }
+            Err(AppError::Remote(message)) if !failures.is_empty() => {
+                failures.push(format!("per_page={per_page}: {message}"));
+                return Err(AppError::Remote(format!(
+                    "Actions job listing for run {run_id} failed at every page size ({})",
+                    failures.join("; ")
+                )));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("the last page size always returns")
+}
+
+/// Lists every job of a run with one page size, restarting from page 1 so a
+/// fallback never mixes page boundaries. Jobs are deduplicated by ID because
+/// a listing that changes between page requests can repeat a job.
+fn load_jobs_paged(
+    run_id: u64,
+    per_page: u64,
+    fetch: &mut impl FnMut(&str) -> Result<Vec<u8>, AppError>,
+) -> Result<LoadedJobs, AppError> {
     let mut all_jobs = Vec::new();
+    let mut seen = BTreeSet::new();
     let mut pages = Vec::new();
     let mut page = 1_u64;
     loop {
         let endpoint = format!(
-            "repos/CUBRID/cubrid/actions/runs/{run_id}/jobs?filter=all&per_page=100&page={page}"
+            "repos/CUBRID/cubrid/actions/runs/{run_id}/jobs?filter=all&per_page={per_page}&page={page}"
         );
-        let json = gh_output(&endpoint)?;
+        let json = fetch(&endpoint)?;
         let name = if page == 1 {
             "jobs.json".to_owned()
         } else {
@@ -2086,7 +2130,7 @@ fn load_jobs(run_id: u64) -> Result<LoadedJobs, AppError> {
         let response: JobsResponse =
             serde_json::from_slice(&json).map_err(|source| AppError::Json { endpoint, source })?;
         let page_count = response.jobs.len();
-        all_jobs.extend(response.jobs);
+        all_jobs.extend(response.jobs.into_iter().filter(|job| seen.insert(job.id)));
         pages.push((name, json));
         let complete = response
             .total_count
@@ -2095,10 +2139,10 @@ fn load_jobs(run_id: u64) -> Result<LoadedJobs, AppError> {
             break;
         }
         page += 1;
-        if page > 100 {
-            return Err(AppError::Remote(
-                "Actions job listing exceeds 10,000 records".to_owned(),
-            ));
+        if page > MAX_JOB_RECORDS / per_page {
+            return Err(AppError::Remote(format!(
+                "Actions job listing exceeds {MAX_JOB_RECORDS} records"
+            )));
         }
     }
     Ok(LoadedJobs {
@@ -3694,6 +3738,120 @@ struct ActionRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jobs_page(ids: std::ops::Range<u64>, total: u64) -> Vec<u8> {
+        let jobs = ids
+            .map(|id| format!(r#"{{"id":{id},"name":"job {id}","run_attempt":1}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(r#"{{"total_count":{total},"jobs":[{jobs}]}}"#).into_bytes()
+    }
+
+    fn page_query(endpoint: &str) -> (u64, u64) {
+        let query = endpoint.split_once('?').unwrap().1;
+        let field = |key: &str| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix(key))
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        };
+        (field("per_page="), field("page="))
+    }
+
+    /// Serves a 174-job run like GitHub does for big rerun runs: every
+    /// per_page=100 page after the first returns HTTP 502.
+    fn flaky_jobs_api(calls: &mut Vec<String>, endpoint: &str) -> Result<Vec<u8>, AppError> {
+        calls.push(endpoint.to_owned());
+        let (per_page, page) = page_query(endpoint);
+        if per_page == 100 && page >= 2 {
+            return Err(AppError::Remote(format!(
+                "gh api failed for {endpoint} with exit status: 1 (HTTP 502)"
+            )));
+        }
+        let start = (page - 1) * per_page + 1;
+        let end = (start + per_page).min(175);
+        Ok(jobs_page(start..end, 174))
+    }
+
+    #[test]
+    fn job_listing_falls_back_to_smaller_pages_after_http_502() {
+        let mut calls = Vec::new();
+        let loaded = load_jobs_with(42, |endpoint| flaky_jobs_api(&mut calls, endpoint)).unwrap();
+        let ids = loaded.jobs.iter().map(|job| job.id).collect::<Vec<_>>();
+        assert_eq!(ids, (1..=174).collect::<Vec<_>>());
+        let queries = calls
+            .iter()
+            .map(|call| page_query(call))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            queries,
+            [(100, 1), (100, 2), (50, 1), (50, 2), (50, 3), (50, 4)]
+        );
+        let names = loaded
+            .pages
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "jobs.json",
+                "jobs-page-2.json",
+                "jobs-page-3.json",
+                "jobs-page-4.json"
+            ]
+        );
+    }
+
+    #[test]
+    fn job_listing_reports_every_page_size_when_all_fail() {
+        let mut calls = 0;
+        let error = load_jobs_with(42, |endpoint| {
+            calls += 1;
+            Err(AppError::Remote(format!("{endpoint} HTTP 502")))
+        })
+        .err()
+        .unwrap();
+        assert_eq!(calls, JOB_PAGE_SIZES.len());
+        let AppError::Remote(message) = error else {
+            panic!("expected a remote error, got {error:?}");
+        };
+        for per_page in JOB_PAGE_SIZES {
+            assert!(
+                message.contains(&format!("per_page={per_page}")),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn job_listing_does_not_fall_back_on_malformed_json() {
+        let mut calls = 0;
+        let result = load_jobs_with(42, |_| {
+            calls += 1;
+            Ok(b"not json".to_vec())
+        });
+        assert!(matches!(result, Err(AppError::Json { .. })));
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn job_listing_deduplicates_jobs_repeated_across_pages() {
+        let loaded = load_jobs_with(42, |endpoint| {
+            let (_, page) = page_query(endpoint);
+            Ok(match page {
+                1 => jobs_page(1..101, 150),
+                // The listing shifted by one between requests, repeating job 100.
+                2 => jobs_page(100..151, 150),
+                _ => jobs_page(0..0, 150),
+            })
+        })
+        .unwrap();
+        let ids = loaded.jobs.iter().map(|job| job.id).collect::<Vec<_>>();
+        assert_eq!(ids, (1..=150).collect::<Vec<_>>());
+    }
 
     #[test]
     fn rerun_source_check_binds_child_metadata_to_its_attempt() {

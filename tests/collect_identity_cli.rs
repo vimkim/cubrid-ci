@@ -595,7 +595,8 @@ esac"#,
         .lines()
         .filter(|call| call.contains("actions/runs/123/jobs"))
         .count();
-    assert_eq!(context_calls, 1);
+    // One shared listing, tried once per page size (100, 50, 25) before failing.
+    assert_eq!(context_calls, 3);
 }
 
 #[test]
