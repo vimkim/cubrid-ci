@@ -17,8 +17,9 @@ and `collect-base`. They contain `selection` with discovery coverage, candidates
 pinned run metadata, and an optional PR-to-merge-base relationship; there is no
 PR-head identity field. Observation v2 embeds that selection in its request and
 the v3 command in its result. Existing PR commands continue to produce the v2
-command/v1 observation pair. Suite summaries, raw indexes, and failure schemas
-remain v2 and retain their original digest/identity guarantees.
+command/v1 observation pair. Ordinary suite summaries, raw indexes, and failure schemas
+remain v2, while `/run rerun` suite summaries use `suite-summary-v3.schema.json`
+(ADR-0013); both versions retain their original digest/identity guarantees.
 
 The verification v1 schema describes the offline `verify` report. Its
 `assessment` states whether one observation and its retained bundle are

@@ -30,7 +30,7 @@ If `cubrid-ci` is missing, install it from the local checkout (`just install` / 
 | `collect-commit <40-hex-sha>` | Collect existing CI evidence for an arbitrary Engine commit | Yes |
 | `collect-base <PR>` | Resolve PR merge base via `git` and collect its baseline CI | Yes |
 | `verify <result.json> --pr <PR> --pr-head <sha>` | Audit a saved result and retained bundle offline | No |
-| `doctor` | Validate `gh`, `cubrid-pr-status`, `git`, and effective config | No |
+| `doctor` | Validate `cubrid-pr-status`, `gh`, `gh auth`, evidence root, and optional evidence server | No |
 
 ### Suites
 
