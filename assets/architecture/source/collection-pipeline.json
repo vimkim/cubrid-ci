@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "cubrid-ci Evidence Collection and Verification Pipeline",
+    "locale": "en",
+    "output": "collection-pipeline.html",
+    "viewBox": [1080, 520],
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "security": { "label": "integrity / audit" }
+      }
+    },
+    "repository": {
+      "url": "https://github.com/vimkim/cubrid-ci.git",
+      "revision": "fd05d75dc8ab3c715d7d45e7e12ce776ad74bce4",
+      "provider": "github",
+      "link_mode": "web"
+    }
+  },
+  "stages": [
+    { "label": "Sources" },
+    { "label": "Pin & Acquire" },
+    { "label": "Reconcile" },
+    { "label": "Persist" },
+    { "label": "Audit" }
+  ],
+  "nodes": [
+    {
+      "id": "gh_api",
+      "type": "external",
+      "label": "pr-status & gh",
+      "sublabel": "PR, runs, logs",
+      "stage": 0,
+      "row": 0,
+      "width": 124,
+      "sources": [
+        { "path": "src/gha_collect.rs", "line": 567, "end_line": 593, "label": "status_snapshot" },
+        { "path": "src/gha_evidence.rs", "line": 1957, "end_line": 2049, "label": "load_run_context" },
+        { "path": "src/commit_collect.rs", "line": 232, "end_line": 242, "label": "commit link discovery" }
+      ]
+    },
+    {
+      "id": "ev_server",
+      "type": "external",
+      "label": "Evidence Server",
+      "sublabel": "plan, shards, XML",
+      "stage": 0,
+      "row": 2,
+      "width": 128,
+      "sources": [
+        { "path": "src/gha_evidence.rs", "line": 422, "end_line": 571, "label": "plan & collect fetches" },
+        { "path": "src/gha_evidence.rs", "line": 644, "end_line": 775, "label": "shard artifact fetches" }
+      ]
+    },
+    {
+      "id": "run_pin",
+      "type": "backend",
+      "label": "Run & Rerun Pin",
+      "sublabel": "attempt + RERUN_FROM",
+      "stage": 1,
+      "row": 0,
+      "width": 128,
+      "sources": [
+        { "path": "src/gha_collect.rs", "line": 468, "end_line": 513, "label": "pin_execution" },
+        { "path": "src/gha_evidence.rs", "line": 1283, "end_line": 1341, "label": "rerun_source_run" },
+        { "path": "src/commit_collect.rs", "line": 61, "end_line": 98, "label": "pinned_run & verify_runs" }
+      ]
+    },
+    {
+      "id": "shard_fetch",
+      "type": "backend",
+      "label": "Receipt Fetch",
+      "sublabel": "Semaphore(40) + SHA",
+      "stage": 1,
+      "row": 2,
+      "width": 124,
+      "sources": [
+        { "path": "src/gha_evidence.rs", "line": 780, "end_line": 834, "label": "concurrent shard loop" },
+        { "path": "src/gha_evidence.rs", "line": 2487, "end_line": 2726, "label": "fetch_text & receipts" }
+      ]
+    },
+    {
+      "id": "rerun_gate",
+      "type": "security",
+      "label": "Rerun Gate",
+      "sublabel": "depth<=32, carry",
+      "stage": 2,
+      "row": 0,
+      "sources": [
+        { "path": "src/gha_evidence.rs", "line": 1343, "end_line": 1456, "label": "collect_rerun_source" },
+        { "path": "src/gha_evidence.rs", "line": 1624, "end_line": 1704, "label": "source timing & carry-forward" }
+      ]
+    },
+    {
+      "id": "reconciler",
+      "type": "security",
+      "label": "Reconciler",
+      "sublabel": "build, tc, JUnit",
+      "stage": 2,
+      "row": 2,
+      "sources": [
+        { "path": "src/gha_evidence.rs", "line": 860, "end_line": 1194, "label": "shard & verdict checks" },
+        { "path": "src/diff.rs", "line": 87, "end_line": 137, "label": "extract_diff" }
+      ]
+    },
+    {
+      "id": "raw_index",
+      "type": "database",
+      "label": "raw/index.json",
+      "sublabel": "SHA-256 + summary",
+      "stage": 3,
+      "row": 0,
+      "width": 124,
+      "sources": [
+        { "path": "src/gha_evidence.rs", "line": 3153, "end_line": 3196, "label": "write_raw_index" },
+        { "path": "src/gha_evidence.rs", "line": 1245, "end_line": 1253, "label": "bind summary digest" }
+      ]
+    },
+    {
+      "id": "summary_out",
+      "type": "database",
+      "label": "summary & manifest",
+      "sublabel": "noclobber v2/v3",
+      "stage": 3,
+      "row": 2,
+      "width": 132,
+      "sources": [
+        { "path": "src/gha_evidence.rs", "line": 1254, "end_line": 1265, "label": "publish_summary" },
+        { "path": "src/storage.rs", "line": 10, "end_line": 69, "label": "atomic & noclobber" },
+        { "path": "src/observation.rs", "line": 343, "end_line": 415, "label": "observation lifecycle" }
+      ]
+    },
+    {
+      "id": "verify_cmd",
+      "type": "security",
+      "label": "cubrid-ci verify",
+      "sublabel": "offline audit",
+      "stage": 4,
+      "row": 1,
+      "width": 132,
+      "sources": [
+        { "path": "src/verify.rs", "line": 230, "end_line": 484, "label": "verify::run" },
+        { "path": "src/gha_evidence.rs", "line": 3198, "end_line": 3590, "label": "validate_retained_summary" }
+      ]
+    }
+  ],
+  "flows": [
+    { "id": "gh-to-pin", "from": "gh_api", "to": "run_pin", "label": "run, attempt", "variant": "default", "route": "straight", "labelAt": [206, 142] },
+    { "id": "srv-to-fetch", "from": "ev_server", "to": "shard_fetch", "label": "plan & XML", "variant": "emphasis", "route": "straight", "labelAt": [206, 402] },
+    { "id": "pin-to-fetch", "from": "run_pin", "to": "shard_fetch", "label": "pinned run_root", "variant": "default", "fromSide": "bottom", "toSide": "top", "route": "straight", "labelAt": [265, 271] },
+    { "id": "pin-to-rerun", "from": "run_pin", "to": "rerun_gate", "label": "RERUN_FROM", "variant": "security", "route": "straight", "labelAt": [426, 142] },
+    { "id": "fetch-to-rec", "from": "shard_fetch", "to": "reconciler", "label": "raw shards", "variant": "emphasis", "route": "straight", "labelAt": [426, 402] },
+    { "id": "rerun-to-rec", "from": "rerun_gate", "to": "reconciler", "label": "source summary", "variant": "security", "fromSide": "bottom", "toSide": "top", "route": "straight", "labelAt": [478, 271] },
+    { "id": "rec-to-idx", "from": "reconciler", "to": "raw_index", "label": "raw + digest", "variant": "emphasis", "fromSide": "right", "toSide": "left", "via": [[635, 385], [635, 157]], "labelAt": [635, 224] },
+    { "id": "rec-to-sum", "from": "reconciler", "to": "summary_out", "label": "summary v2/v3", "variant": "emphasis", "route": "straight", "labelAt": [632, 402] },
+    { "id": "idx-to-sum", "from": "raw_index", "to": "summary_out", "label": "summary_sha256", "variant": "security", "fromSide": "bottom", "toSide": "top", "route": "straight", "labelAt": [798, 271] },
+    { "id": "idx-to-ver", "from": "raw_index", "to": "verify_cmd", "label": "raw hashes", "variant": "security", "fromSide": "right", "toSide": "top", "via": [[960, 157]], "labelAt": [880, 142] },
+    { "id": "sum-to-ver", "from": "summary_out", "to": "verify_cmd", "label": "pins & v2/v3", "variant": "security", "fromSide": "right", "toSide": "bottom", "via": [[960, 385]], "labelAt": [880, 402] }
+  ]
+}

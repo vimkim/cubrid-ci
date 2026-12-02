@@ -1,273 +1,186 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/readme/hero-light.svg">
+    <img src="./assets/readme/hero-light.svg" width="100%" alt="cubrid-ci exact-commit GitHub Actions evidence collection and offline verification pipeline">
+  </picture>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/hero-light.svg">
-  <img src="assets/readme/hero-light.svg" alt="cubrid-ci exact-commit evidence collection and verification architecture" width="100%">
-</picture>
+<p align="center"><strong>English</strong> · <a href="./README.ko.md">한국어</a></p>
 
-# cubrid-ci
+`cubrid-ci` collects crash-safe, SHA-256-indexed GitHub Actions evidence bundles for a single exact CUBRID commit and verifies them offline from disk. It separates collection integrity from failure diagnosis so callers know whether local test evidence is complete and trustworthy before analyzing a failure.
 
-**Durable, exact-commit GitHub Actions evidence collection and offline verification for CUBRID.**
+## How it works
 
-[Why this exists](#why-this-exists) ·
-[Requirements](#requirements) ·
-[Suites](#suites) ·
-[Commands](#commands) ·
-[Exit codes](#exit-codes) ·
-[Validation and reruns](#shard-validation-and-rerun-lineage) ·
-[Historical & baselines](#historical-commits-and-pr-baselines) ·
-[Offline verify](#verifying-retained-evidence) ·
-[Storage & schemas](#evidence-storage) ·
-[Development](#development-and-release)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/how-it-works-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/readme/how-it-works-light.svg">
+    <img src="./assets/readme/how-it-works-light.svg" width="100%" alt="cubrid-ci component architecture across CLI, GitHub boundaries, evidence server, suite reconciler, local store, and offline verifier">
+  </picture>
+</p>
 
-</div>
+The CLI pins one exact 40-character commit SHA from a PR head (`collect`), an explicit commit (`collect-commit`), or a resolved PR merge base (`collect-base`). For each suite, it discovers the internal HTTP evidence server from the `collect` job log, downloads shard provenance, counts, JUnit XML, and completion markers concurrently under `Semaphore(40)`, reconciles every shard before publishing an atomic `summary.json`, and later audits the retained tree offline with `verify`.
 
----
+| Tool | Language & storage | Upstream CI intake | Role in ecosystem |
+|---|---|---|---|
+| `cubrid-ci` | Rust CLI; immutable SHA-256 commit bundles | GitHub Actions (`gha-ci.yml`) + HTTP evidence server | Collects and offline-verifies exact-commit bundles; performs no causal analysis or multi-run indexing |
+| `cubrid-tc-chronicle` (`cubrid-tcc`) | Python CLI + Web UI; SQLite WAL (`history.sqlite3`, Layout v5) + gzip `objects/` | Independently syncs GitHub Actions + `TCC_STORE_URL` | Indexes multi-run testcase history; does not ingest `cubrid-ci` bundles |
+| `cubrid-tc-registry` (`cubrid-tcr`) | Python CLI; curated rules & blocker state | Consumes `cubrid-tcc` JSON and `cubrid-ci` attempt bundles (`--ci-attempt`) | Combines history, attempt evidence, JIRA, GitHub, `cubrid-xref`, and `git` into 7 verdicts and PR unblock plans |
 
-## Why this exists
+Read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full module map, defensive I/O bounds, rerun lineage rules, storage layout, and verification model.
 
-CI analysis tools and AI agents fail silently when status checks are read from mutable PR labels, mixed across commits, or parsed from partial rerun logs without provenance. `cubrid-ci` turns CUBRID GitHub Actions runs into **cryptographically bound, replay-verifiable local evidence** without coupling collection to failure diagnosis:
+## Quickstart
 
-- **Exact-commit pinning** — binds every collected suite to a 40-character Engine SHA, run ID, and attempt; never scans repository-wide workflows or invents PR-attached state.
-- **Merge-base baselines & historical SHAs** — resolves exact PR merge bases via `git merge-base --all` (`collect-base`) and inspects arbitrary historical commits (`collect-commit`) with the same validation pipeline as PR collection.
-- **`/run rerun` source lineage (`v3`)** — preserves selected-case rerun results alongside an independently validated source summary ([`suite-summary-v3`](schema/suite-summary-v3.schema.json)) so partial reruns are never mistaken for full-suite counts.
-- **CI outcome vs. collection trustworthiness** — a fully collected red suite exits `0` because **CI outcome is data** (stdout / `--json`), while process exit codes (`0`, `2`–`6`) strictly report whether the evidence itself is complete and trustworthy.
-- **Zero-network offline verification** — `verify` re-audits digests, JUnit byte-for-byte failure excerpts, binary budgets, rerun lineage, and PR/baseline pins read-only from disk.
+Install `cubrid-ci` from the repository checkout, check local dependencies, and collect the default suites for the current worktree `HEAD`:
+
+```sh
+cargo install --path . --locked
+cubrid-ci doctor
+cubrid-ci collect
+```
+
+Requires Rust 1.85+ (release builds pin Rust 1.89.0), authenticated `gh`, `cubrid-pr-status`, `git` for `collect-base`, and network access to CUBRID's internal evidence server.
+
+## Proof
+
+A completed red suite exits `0` because CI outcome is reported as data on `stdout`, while process exit codes (`0`, `2` to `6`) report collection completeness and evidence trust:
+
+```text
+$ cubrid-ci collect 7990 --commit <40-hex-sha>
+collected evidence snapshot for CUBRID/cubrid#7990 at <sha7> -> ~/.local/share/cubrid-ci-data/github-actions/CUBRID-cubrid/pr-7990/<40-hex-sha>
+test_medium: SUCCESS (0 failed / 1170 executed)
+test_sql: SUCCESS (0 failed / 8142 executed)
+test_shell: FAILURE (3 failed / 3256 executed)
+```
+
+Offline verification audits the saved result and pins without network access or disk writes (`verification-v1`):
+
+```json
+{
+  "schema_version": 1,
+  "ok": true,
+  "output_dir": "~/.local/share/cubrid-ci-data/github-actions/CUBRID-cubrid/pr-7990/<40-hex-sha>",
+  "observation_dir": "~/.local/share/cubrid-ci-data/github-actions/CUBRID-cubrid/pr-7990/<40-hex-sha>/observations/<observation-id>",
+  "assessment": {
+    "identity": "established",
+    "observation": "complete",
+    "manifest": "validated",
+    "requested_summaries": "validated",
+    "result_matches_observation": true,
+    "requested_suites_reconciled": true
+  },
+  "baseline": null,
+  "suites": {
+    "test_shell": {
+      "state": "completed",
+      "summary": "validated",
+      "path": "providers/github-actions/runs/<run-id>/attempts/1/test_shell/summary.json",
+      "rerun_sources": []
+    }
+  },
+  "issues": []
+}
+```
+
+| Exit code | Meaning |
+|---:|---|
+| `0` | Requested terminal evidence was validated and collected, or verified by `verify` |
+| `2` | Invalid input or configuration |
+| `3` | Unfinished, expired, or job-level failure (or interrupted, unselected, partial, unpinned, or superseded in `verify`) |
+| `4` | Identity, integrity, or malformed-evidence failure, or contradiction with pins in `verify` |
+| `5` | Remote access or configured-size failure |
+| `6` | Local storage, serialization, or local read failure |
+
+## Usage and configuration
+
+### Subcommands
 
 | Subcommand | Purpose | Network | Mutates evidence root |
 |---|---|---|---|
-| `status` | Show PR status snapshot via `cubrid-pr-status` | GitHub | No |
-| `collect` | Collect exact-commit GitHub Actions evidence for a PR head | GitHub + evidence server | Yes |
-| `collect-commit` | Collect existing CI evidence for any 40-char Engine SHA | GitHub + evidence server | Yes |
-| `collect-base` | Resolve PR merge base via `git` and collect its existing CI | GitHub + `git` + evidence server | Yes |
-| `verify` | Audit a saved result and retained bundle against pins offline | None (offline) | No |
-| `doctor` | Validate local dependencies and effective configuration | Local checks | No |
+| `status [PR]` | Delegate PR status snapshot to `cubrid-pr-status` (`--history`, `--config`, `--watch`, `--interval`, `--human`) | GitHub | No |
+| `collect [PR] --commit <sha>` | Collect exact-commit GitHub Actions evidence for a PR head (`--wait`, `--timeout`, `--poll-interval`, `--include-binaries`) | GitHub + evidence server | Yes |
+| `collect-commit <sha>` | Collect existing CI evidence for any 40-char Engine SHA (`--run-id`, `--attempt`) | GitHub + evidence server | Yes |
+| `collect-base <PR>` | Resolve PR merge base via `git merge-base --all` and collect its existing CI (`--git-cache`) | GitHub + `git` + evidence server | Yes |
+| `verify <result.json>` | Audit a saved result and retained bundle offline (`--pr`, `--pr-head`, `--suite`, `--since`, `--data-dir`) | None | No |
+| `doctor` | Validate `cubrid-pr-status`, `gh`, `gh auth`, evidence root, and optional `artifact_base` | Optional HTTP check | No |
 
----
-
-## Requirements
-
-- **Rust 1.85+** for development; releases use the pinned **Rust 1.89.0** toolchain
-- **`gh`**, authenticated for GitHub API access
-- **`cubrid-pr-status`** for `status` and PR-head `collect`
-- **`git`** for `collect-base`
-- **Access to the internal evidence server** for terminal testcase evidence
-
-Run `cubrid-ci doctor` to validate the local setup.
-
----
-
-## Suites
+### Suites
 
 | Suite | Default selection | Count source | Notes |
 |---|---|---|---|
-| `test_medium` | Included | `summary_info` | Default suite |
-| `test_sql` | Included | `summary_info` | Default suite |
-| `test_shell` | Included | `summary_info` | Default suite |
-| `test_sql_by_cci` | **Opt-in** (`--suite test_sql_by_cci`) | JUnit XML | Publishes no `summary_info` |
+| `test_medium` | Included | `summary_info` | Reconciled with JUnit XML and `collect/failed.list` |
+| `test_sql` | Included | `summary_info` | Reconciled with JUnit XML and `collect/failed.list` |
+| `test_shell` | Included | `test_status.data` | Reconciled with JUnit XML and `collect/failed.list` |
+| `test_sql_by_cci` | Opt-in (`--suite test_sql_by_cci`) | JUnit XML | Publishes no workflow count file; `develop` commits lack this status |
 
-`test_sql_by_cci` is opt-in: without `--suite`, `collect`, `collect-commit`, `collect-base`, and `verify` use the other three suites (`test_medium`, `test_sql`, `test_shell`), because `develop` commits carry no `test_sql_by_cci` status and a default request would leave every merge-base baseline incomplete. Pass `--suite test_sql_by_cci` to add it. A `test_sql_by_cci` shard publishes no `summary_info`, so its counts come from its JUnit XML, as in the workflow.
+Passing `--suite` replaces the default 3-suite list, so repeat `--suite` for every suite you want.
 
----
-
-## Commands
-
-### Inspect PR status & collect PR head
+### Common commands
 
 ```sh
-# Show the PR associated with the current CUBRID worktree.
+# Inspect PR status for the current worktree or PR #7990
 cubrid-ci status
+cubrid-ci status 7990 --history 3 --watch --interval 30
 
-# Show a specific PR.
-cubrid-ci status 7990
+# Collect explicit PR head, wait up to 26h, and include bounded abnormal-shard binaries
+cubrid-ci collect 7990 --commit <40-hex-sha> --wait --timeout 26h --include-binaries
 
-# Collect the default suites for local HEAD; local HEAD must equal the published PR head.
-cubrid-ci collect
-
-# Collect an explicit PR and exact commit.
-cubrid-ci collect 7990 --commit <40-character-sha>
-```
-
-### Collect historical commits & PR merge-base baselines
-
-```sh
-# Collect an arbitrary historical Engine commit, independently of a PR head.
-cubrid-ci collect-commit <40-character-sha> --json
-
-# Pin a PR head/target, resolve their merge base, and collect baseline CI.
+# Collect a historical Engine commit or resolve and collect a PR merge-base baseline
+cubrid-ci collect-commit <40-hex-sha> --json
 cubrid-ci collect-base 7990 --json
 
-# Choose an explicit historical run (Engine identity is still verified).
-cubrid-ci collect-commit <sha> --run-id <run-id> --suite test_sql --json
+# Verify a saved collection result or locate an interrupted run since a timestamp
+cubrid-ci verify result.json --pr 7990 --pr-head <40-hex-sha> --json
+cubrid-ci verify empty.json --pr 7990 --pr-head <40-hex-sha> --since 2026-11-03T08:00:00Z --json
 ```
 
-### Wait, tune concurrency & opt in to abnormal-shard binaries
+### Storage layout, reruns, and baselines
 
-```sh
-# Collect a subset, optionally waiting for terminal states.
-cubrid-ci collect 7990 --commit <sha> \
-  --suite test_sql --suite test_medium --wait --timeout 26h
+Evidence defaults to `~/.local/share/cubrid-ci-data` (overridden by `--data-dir`, `CUBRID_CI_DATA_DIR`, `XDG_DATA_HOME`, or `data_dir` in config):
 
-# Override the measured collection-wide HTTP concurrency ceiling.
-cubrid-ci collect 7990 --commit <sha> --fetch-concurrency 40
-
-# Opt in to bounded artifacts from abnormal shards.
-cubrid-ci collect 7990 --commit <sha> --include-binaries \
-  --max-binary-bytes 268435456 --max-binary-total-bytes 536870912
+```text
+<data-dir>/
+├── git-cache/CUBRID-cubrid.git/
+├── baseline-resolutions/resolution-XXXXXX/{request.json,result.json}
+└── github-actions/CUBRID-cubrid/<pr-N | commits>/<40-hex-sha>/
+    ├── manifest.json                                  # v2 (PR) or v3 (commit/baseline)
+    ├── observations/<observation-id>/{request,result}.json
+    └── providers/github-actions/runs/<run-id>/attempts/<attempt>/<suite>/
+        ├── summary.json                               # v2 (normal) or v3 (rerun)
+        ├── binary-inventory.json                      # when --include-binaries is set
+        ├── raw/                                       # index.json + raw GitHub & server files
+        ├── failures/<stable-id>/{metadata.json,message.txt,diff.txt}
+        └── binaries/<shard>/
 ```
 
-### Verify retained evidence offline
+- **Rerun lineage (`v3`)**: `/run rerun` executions read `RERUN_FROM` from the `collect` job log, recursively validate the source summary up to depth 32, and record `partial` or zero-case `carried_forward` verdicts in `suite-summary-v3`.
+- **Baselines (`collect-base`)**: resolves `git merge-base --all` inside the dedicated bare cache without mutating working branches; 0 or multiple bases fail as unresolved (`exit 3`) while retaining the resolution receipt.
+- **Explicit `--attempt`**: requires `--run-id` and reuses an already validated local `summary.json` for older attempts because remote evidence-server paths are not attempt-addressable.
+
+### Configuration and environment variables
+
+| Variable / setting | Default | Purpose |
+|---|---|---|
+| `CUBRID_CI_CONFIG` | `$XDG_CONFIG_HOME/cubrid-ci/config.toml` or `~/.config/cubrid-ci/config.toml` | TOML config file path (`data_dir`, `artifact_base`, `fetch_concurrency`) |
+| `CUBRID_CI_DATA_DIR` / `XDG_DATA_HOME` | `~/.local/share/cubrid-ci-data` | Durable evidence root override (`--data-dir` wins) |
+| `CUBRID_CI_ARTIFACT_BASE` | Discovered from `collect` job log (`ARTIFACT_URL_BASE`) | Credential-free HTTP/HTTPS base URL override (`--artifact-base` wins) |
+| `CUBRID_CI_FETCH_CONCURRENCY` | `40` | Shared HTTP semaphore ceiling across suites and shards (`--fetch-concurrency` wins) |
+| `CUBRID_CI_GH_TIMEOUT` | `120s` | Per-call timeout for `gh api` jobs and logs (process-group `SIGKILL` on expiry) |
+| `cubrid-pr-status` lookup | `PATH`, then `$HOME/my-cubrid/bin/cubrid-pr-status` | Fallback path when minimal agent shells omit `~/my-cubrid/bin` |
+
+## Architecture and development
+
+Detailed design documentation lives in [ARCHITECTURE.md](./ARCHITECTURE.md) ([한국어](./ARCHITECTURE.ko.md)) and [`docs/`](./docs/), including Architecture Decision Records (`docs/adr/0001` through `0015`) and the fetch-concurrency benchmark (`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`).
 
 ```sh
-# Verify a saved collection result and its retained evidence offline.
-cubrid-ci verify result.json --pr 7990 --pr-head <sha> --json
-
-# Locate the interrupted observation of a collection that printed nothing.
-cubrid-ci verify empty.json --pr 7990 --pr-head <sha> \
-  --since 2026-11-03T08:00:00Z --json
-```
-
-### Timeouts, machine output & terminal progress
-
-- **GitHub API timeout**: GitHub job log and job-list requests time out after **120 seconds**. Set `CUBRID_CI_GH_TIMEOUT` to a positive duration such as `30s` to change this limit. The `--timeout` option controls only the wait for suite completion.
-- **Machine-readable output**: All commands accept `--json`. A fully collected red suite exits successfully (`0`): CI outcome is data, while the process exit reports collection completeness and trustworthiness.
-- **Human-readable output**: Reports each suite's CI outcome and trusted test counts — for example, a red suite may appear as `test_shell: FAILURE (3 failed / 3256 executed)` while the collection command still exits `0`. Use `--json` when a stable machine-readable result is required.
-- **Progress rendering**: When `stderr` is an interactive terminal, collection progress is rendered in place on one `stderr` line. Redirected `stderr` and `stdout` remain free of progress output, so `--json` continues to emit one machine-readable value on `stdout`.
-
----
-
-## Exit codes
-
-| Exit | Meaning |
-|---:|---|
-| `0` | Requested terminal evidence was validated and collected (or verified by `verify`) |
-| `2` | Invalid input or configuration |
-| `3` | Unfinished, expired, or job-level evidence unavailable (or interrupted/unselected/partial/unpinned/superseded in `verify`) |
-| `4` | Identity, integrity, or malformed-evidence failure (or contradiction with pins in `verify`) |
-| `5` | Remote access or configured-size failure |
-| `6` | Local storage or serialization failure (or local read failure in `verify`) |
-
----
-
-## Shard validation and rerun lineage
-
-### Shard completion records
-
-Shard completion records support the workflow's `test_rc` field and the legacy `ctp_rc` field:
-
-- Conflicting fields and malformed exit codes fail validation.
-- Exit code `1` permits collection **only** when the shard reports failed testcases; assigned counts, JUnit records, and the failed-case inventory must still agree.
-- Other nonzero exit codes remain job-level failures.
-
-### `/run rerun <source-run-id>` executions
-
-- Retain their actual selected-case results and link to an independently validated source summary.
-- A suite with no selected or changed cases carries forward the source verdict with zero newly executed cases.
-- **Partial rerun counts are not full-suite counts.**
-- Collection remains incomplete if the source cannot be validated, its attempt is ambiguous, or an empty selection changed or removed source cases.
-- Rerun executions use [`suite-summary-v3`](schema/suite-summary-v3.schema.json); ordinary executions keep [`suite-summary-v2`](schema/suite-summary-v2.schema.json).
-
----
-
-## Historical commits and PR baselines
-
-### `collect-commit`: arbitrary Engine commits
-
-`collect-commit` verifies a full 40-character Engine SHA and follows paginated exact-commit statuses and GitHub Actions check links:
-
-- For each requested suite, it selects the **greatest linked run ID**, then **report timestamp**, **source**, and **record ID**, and pins that run's latest attempt.
-- A newer running attempt remains incomplete even if an older status passed.
-- Selection retains its time, candidates, run metadata, and discovery coverage; run attempts and state are checked again before publishing.
-- **No repository-wide workflow scan is performed**: absent exact links mean `not_observed`, not proof that the commit never ran CI. API access failures mean incomplete discovery, not an empty successful search.
-
-Use `--run-id` to select a candidate outside those links:
-
-- Workflow revision, run title, and event do not prove the tested Engine; every completed suite must pass the same build/testcase provenance, count, verdict, and digest validation as PR collection.
-- Explicit selection derives the suite outcome from producer verdict and testcase evidence instead of inventing a commit-attached status. Dispatched runs and reused builds are supported.
-- `--attempt` requires `--run-id`; a historical attempt can only reuse an existing validated local bundle in the commit evidence root because remote suite files are not attempt-addressable. Missing or damaged cached evidence never falls back to current files labeled as the old attempt.
-
-### `collect-base`: PR merge-base baselines
-
-`collect-base` reads a CUBRID PR once, pins its actual head and target SHAs, and executes `git merge-base --all`:
-
-- Supports `feature/*` targets as well as `develop`.
-- Uses the bare Git cache at `<data-dir>/git-cache/CUBRID-cubrid.git` by default; `--git-cache` overrides it.
-- Fetches missing ancestry by pinned SHA without changing working branches or refs.
-- Zero or multiple bases are unresolved; pinned requests and results are retained in `<data-dir>/baseline-resolutions` even when history resolution fails.
-- A successful evidence selection records PR number, head/target refs and SHAs, merge base, and observation time. Compare that head with any independently collected head snapshot before analysis.
-
-### Shared behavior
-
-Both `collect-commit` and `collect-base` accept repeated `--suite`, `--data-dir`, `--artifact-base`, `--fetch-concurrency`, and `--json`. They observe existing CI once; they do not trigger or wait for CI. Signature matching and causal interpretation remain in the analysis skills.
-
----
-
-## Verifying retained evidence
-
-`verify` reads only the evidence root. It never calls `gh`, the status command, or the evidence server, and it writes nothing. Pass the saved `stdout` of `collect`, `collect-commit`, or `collect-base`, the same `--suite` filters, and the pinned `--pr` and `--pr-head`. For a baseline, the pins must match the recorded baseline relationship.
-
-### Observation lookup & integrity checks
-
-1. Selects the unique observation whose terminal command equals the saved result. If the result is empty or a structured error, `--pr`, `--pr-head`, and `--since` select the unique PR-head observation started at or after that time (it can be interrupted or failed).
-2. Validates observation schemas and identities, binary-budget arithmetic, and manifest agreement.
-3. Validates every requested completed suite:
-   - Raw index, digests, and byte lengths
-   - Summary schema and identity, and count agreement
-   - Failure files checked against the indexed JUnit (message byte for byte, `id` a safe unique path segment, `diff` an ordered excerpt of the message)
-   - Binary inventory and complete rerun lineage
-4. Rejects symlinked or escaping paths. Collection reuses the same summary check before trusting a warm summary.
-
-### Verification report & exit semantics
-
-The [`verification-v1`](schema/verification-v1.schema.json) report includes an `assessment` (observation, manifest, summary, identity, and suite-set facts), a per-suite result, an exact-baseline state for `collect-base` bundles (requires `--pr` and `--pr-head`), and `issues`:
-
-- `0`: fully verified evidence
-- `3`: unfinished, interrupted, failed, unselected, partial, unpinned, or superseded evidence
-- `4`: contradiction in retained evidence or with the pins
-- `6`: local read failure
-- `2`: invalid input
-
-Verification establishes **integrity only**; it never establishes CI causality.
-
----
-
-## Evidence storage
-
-### Root directory & fetch concurrency
-
-- **Evidence root**: defaults to `~/.local/share/cubrid-ci-data`. Override with `--data-dir`, `CUBRID_CI_DATA_DIR`, or `~/.config/cubrid-ci/config.toml`, in that precedence order.
-- **Fetch concurrency**: defaults to `40` and is shared by every suite, shard, text response, and optional binary response. Override with `--fetch-concurrency`, `CUBRID_CI_FETCH_CONCURRENCY`, or `fetch_concurrency` in the TOML configuration, in that precedence order. `cubrid-ci doctor` reports the effective value and source. See [`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`](docs/benchmarks/collection-fetch-concurrency-2026-09-23.md).
-
-### Suite isolation & directory layout
-
-A mandatory acquisition failure stops new shards only in the affected suite. Already-running shards finish, and independent suites continue under the shared concurrency ceiling. Complete suite evidence remains available even when another suite makes the overall collection incomplete.
-
-- **PR collection**: stores GitHub Actions evidence by PR, commit, run, attempt, and suite.
-- **Commit & baseline collection**: stores evidence under `github-actions/CUBRID-cubrid/commits/<sha>` with the same run/attempt layout.
-
-### Schema versions & append-only observations
-
-| Artifact / path | PR `collect` | `collect-commit` / `collect-base` | Notes |
-|---|---|---|---|
-| Command result & `manifest.json` | v2 | v3 | v3 carries commit `selection` & optional baseline; atomically records latest executions |
-| Observation (`request.json` / `result.json`) | v1 | v2 | Append-only under `observations/<observation-id>/` |
-| Raw index & failure records | v2 | v2 | Raw index binds the validated suite summary digest |
-| Suite summary | v2 (ordinary) / v3 (rerun) | v2 (ordinary) / v3 (rerun) | Warm summary is never reused if either side's digest diverges |
-| Historical CircleCI bundles | v1 | v1 | Recognized for compatibility; never produced or rewritten |
-
-See [`schema/README.md`](schema/README.md) for the full JSON Schema inventory.
-
-Each invocation creates an append-only `observations/<observation-id>/request.json` before acquisition and adds `result.json` on terminal completion. The observation records canonical suite and shard acquisition states, effective fetch configuration, diagnostics, and command-wide binary-budget consumption. Incomplete response reads retain their stage, endpoint, consumed byte count, and diagnostic without publishing the temporary body. A `request.json` without a `result.json` identifies an interrupted local collection; it does not label the provider execution or a suite as failed.
-
----
-
-## Development and release
-
-```sh
-just verify
-./scripts/build-release.sh
+just verify                          # cargo fmt --check, check, cargo test --all-targets, clippy -D warnings
+just readme-diagrams                 # regenerate Archify light/dark SVGs via scripts/build-readme-diagrams.sh
+just install                         # cargo install --path . --locked + install bundled skills
+./scripts/build-release.sh           # reproducible release build with pinned rustc 1.89.0
 ./scripts/verify-release-reproducibility.sh
 ```
 
-Version `0.2.0` exposes `status`, `collect`, `collect-commit`, `collect-base`, `verify`, and `doctor`. Legacy suite-specific CircleCI commands are unsupported.
+`just install-skills` copies bundled skills into `~/.agents/skills` and symlinks them into `~/.claude/skills`, `~/.codex/skills`, and `~/.gemini/config/skills`.
+
+`Cargo.toml` declares `license = "Apache-2.0"`; there is no standalone `LICENSE` file in the repository yet.

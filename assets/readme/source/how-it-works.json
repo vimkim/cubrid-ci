@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "cubrid-ci Architecture",
+    "locale": "en",
+    "output": "how-it-works.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/vimkim/cubrid-ci.git",
+      "revision": "fd05d75dc8ab3c715d7d45e7e12ce776ad74bce4",
+      "provider": "github",
+      "link_mode": "web"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "cli",
+      "type": "frontend",
+      "label": "CLI Dispatcher",
+      "sublabel": "status · collect · verify · doctor",
+      "sources": [
+        { "path": "src/main.rs", "line": 11, "end_line": 135, "label": "Command dispatch" },
+        { "path": "src/cli.rs", "line": 32, "end_line": 46, "label": "Commands enum" }
+      ]
+    },
+    {
+      "id": "github_api",
+      "type": "external",
+      "label": "cubrid-pr-status & gh API",
+      "sublabel": "PR status, commits, runs, logs",
+      "sources": [
+        { "path": "src/status.rs", "line": 8, "end_line": 16, "label": "status exec" },
+        { "path": "src/tools.rs", "line": 18, "end_line": 44, "label": "PATH / HOME fallback" },
+        { "path": "src/gha_evidence.rs", "line": 2349, "end_line": 2485, "label": "Bounded gh API" }
+      ]
+    },
+    {
+      "id": "evidence_server",
+      "type": "external",
+      "label": "HTTP Evidence Server",
+      "sublabel": "Internal CI run & shard files",
+      "sources": [
+        { "path": "src/gha_evidence.rs", "line": 415, "end_line": 445, "label": "reqwest no-redirect" },
+        { "path": "src/gha_evidence.rs", "line": 1957, "end_line": 2049, "label": "ARTIFACT_URL_BASE" }
+      ]
+    },
+    {
+      "id": "orchestrators",
+      "type": "backend",
+      "label": "PR & Commit Orchestrators",
+      "sublabel": "gha_collect · commit_collect",
+      "sources": [
+        { "path": "src/gha_collect.rs", "line": 233, "end_line": 466, "label": "PR collect_selected" },
+        { "path": "src/commit_collect.rs", "line": 100, "end_line": 310, "label": "commit & base collect" }
+      ]
+    },
+    {
+      "id": "git_cache",
+      "type": "database",
+      "label": "Bare Git Cache",
+      "sublabel": "git merge-base --all",
+      "sources": [
+        { "path": "src/commit_collect.rs", "line": 490, "end_line": 545, "label": "resolve_base" }
+      ]
+    },
+    {
+      "id": "suite_acq",
+      "type": "backend",
+      "label": "Suite Acquisition & Reconciler",
+      "sublabel": "Semaphore(40) · JUnit · rerun v3",
+      "sources": [
+        { "path": "src/gha_evidence.rs", "line": 311, "end_line": 1265, "label": "collect_suite" },
+        { "path": "src/diff.rs", "line": 4, "end_line": 137, "label": "stable_id & diff" }
+      ]
+    },
+    {
+      "id": "evidence_root",
+      "type": "database",
+      "label": "Evidence Root & Observations",
+      "sublabel": "fsync · noclobber · raw/index.json",
+      "sources": [
+        { "path": "src/storage.rs", "line": 10, "end_line": 85, "label": "Atomic & immutable" },
+        { "path": "src/observation.rs", "line": 343, "end_line": 459, "label": "Observations" }
+      ]
+    },
+    {
+      "id": "verifier",
+      "type": "security",
+      "label": "Offline Verifier",
+      "sublabel": "Zero-network verification-v1",
+      "sources": [
+        { "path": "src/verify.rs", "line": 230, "end_line": 484, "label": "verify::run" },
+        { "path": "src/gha_evidence.rs", "line": 1480, "end_line": 1620, "label": "verify_retained_suite" }
+      ]
+    }
+  ],
+  "connections": [
+    { "id": "cli-status", "from": "cli", "to": "github_api", "label": "status exec", "variant": "default" },
+    { "id": "cli-collect", "from": "cli", "to": "orchestrators", "label": "collect / base / commit", "variant": "emphasis" },
+    { "id": "cli-verify", "from": "cli", "to": "verifier", "label": "verify", "variant": "security" },
+    { "id": "orch-gh", "from": "orchestrators", "to": "github_api", "label": "PR head, runs, jobs", "variant": "default" },
+    { "id": "orch-git", "from": "orchestrators", "to": "git_cache", "label": "merge-base SHA", "variant": "default" },
+    { "id": "orch-suite", "from": "orchestrators", "to": "suite_acq", "label": "pinned run/attempt", "variant": "emphasis" },
+    { "id": "orch-store", "from": "orchestrators", "to": "evidence_root", "label": "observations & manifest", "variant": "default" },
+    { "id": "suite-srv", "from": "suite_acq", "to": "evidence_server", "label": "shards & JUnit", "variant": "emphasis" },
+    { "id": "suite-store", "from": "suite_acq", "to": "evidence_root", "label": "summary + raw", "variant": "emphasis" },
+    { "id": "verify-store", "from": "verifier", "to": "evidence_root", "label": "read-only audit", "variant": "security" }
+  ]
+}

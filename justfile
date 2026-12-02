@@ -43,6 +43,10 @@ verify:
     cargo test --all-targets
     cargo clippy --all-targets --all-features -- -D warnings
 
+# Regenerate README and architecture diagrams from Archify sources.
+readme-diagrams:
+    ./scripts/build-readme-diagrams.sh
+
 alias sync := install
 
 # Install cubrid-ci and bundled skills from this checkout.

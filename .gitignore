@@ -4,3 +4,8 @@
 /.idea/
 /.vscode/
 *.tmp
+assets/readme/source/*.finalize*.json
+assets/readme/source/*.delivery.json
+assets/architecture/source/*.finalize*.json
+assets/architecture/source/*.delivery.json
+.archify/
