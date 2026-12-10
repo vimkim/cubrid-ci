@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="hero-title hero-desc">
-  <title id="hero-title">cubrid-ci — Exact-commit GitHub Actions evidence collection and offline verification</title>
+  <title id="hero-title">cubrid-ci: exact-commit GitHub Actions evidence collection and offline verification</title>
   <desc id="hero-desc">Hero banner showing cubrid-ci exact-commit collection pipeline from cubrid-ci collect to SHA-256 indexed summary.json and raw/index.json, audited offline by cubrid-ci verify where exit 0 reports CI outcome data and exit 2..6 signals collection trust or integrity failures.</desc>
 
   <rect x="1" y="1" width="1198" height="318" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1"/>

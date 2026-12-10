@@ -8,7 +8,7 @@
 
 <p align="center"><a href="./README.md">English</a> · <strong>한국어</strong></p>
 
-`cubrid-ci`는 CUBRID의 정확한 단일 커밋에 대한 GitHub Actions 증거 번들을 SHA-256 인덱스와 함께 안전하게 수집하고, 네트워크 없이 디스크에서 검증하는 Rust CLI다. 증거 수집의 무결성 검증과 실패 원인 분석을 분리해 분석 도구가 신뢰할 수 있는 로컬 증거만 사용하도록 보장한다.
+`cubrid-ci`는 CUBRID 커밋 하나를 정확히 지정해 그 커밋의 GitHub Actions 증거 번들을 SHA-256 인덱스와 함께 수집하고 네트워크 없이 디스크에서 검증하는 Rust CLI다. 수집 무결성 검증과 실패 원인 분석을 분리하므로, 실패를 분석하기 전에 로컬 테스트 증거가 빠짐없고 믿을 만한지 먼저 확인할 수 있다.
 
 ## 동작 방식
 
@@ -20,7 +20,7 @@
   </picture>
 </p>
 
-CLI는 PR 헤드(`collect`), 임의 커밋(`collect-commit`), 또는 PR 머지 베이스(`collect-base`)에서 40자리 커밋 SHA를 고정한다. 각 스위트마다 `collect` 작업 로그에서 내부 HTTP 증거 서버 주소를 찾아 `Semaphore(40)` 제한 아래 샤드 출처, 카운트, JUnit XML, 완료 마커를 병렬로 내려받고, 모든 샤드를 교차 검증한 뒤 `summary.json`을 원자적으로 기록하며, 이후 `verify`가 오프라인으로 무결성을 감사한다.
+CLI는 PR 헤드(`collect`), 임의 커밋(`collect-commit`), 또는 PR 머지 베이스(`collect-base`)에서 40자리 커밋 SHA를 고정한다. 스위트마다 `collect` 작업 로그에서 내부 HTTP 증거 서버 주소를 찾고, `Semaphore(40)` 제한 안에서 샤드 출처, 카운트, JUnit XML, 완료 마커를 병렬로 내려받는다. 모든 샤드를 교차 검증한 다음에야 `summary.json`을 원자적으로 기록한다. 나중에 `verify`가 보존된 트리를 오프라인으로 감사한다.
 
 | 도구 | 언어 및 저장소 | 업스트림 CI 입력 | 생태계 내 역할 |
 |---|---|---|---|
@@ -40,11 +40,11 @@ cubrid-ci doctor
 cubrid-ci collect
 ```
 
-개발에는 Rust 1.85 이상(릴리스 빌드는 Rust 1.89.0 고정), 인증된 `gh`, `cubrid-pr-status`, `collect-base`용 `git`, 그리고 CUBRID 내부 증거 서버 접근 권한이 필요하다.
+빌드하고 실행하려면 Rust 1.85 이상(릴리스 빌드는 Rust 1.89.0 고정), 인증된 `gh`, `cubrid-pr-status`, `collect-base`용 `git`, 그리고 CUBRID 내부 증거 서버 접근 권한이 필요하다. 체크아웃에서 `just --choose`를 실행하면 빌드, 테스트, 린트, 설치 레시피를 메뉴에서 골라 실행할 수 있다.
 
 ## 실행 결과 예시
 
-모든 샤드 검증을 마친 실패(red) 스위트는 종료 코드 `0`을 반환한다. CI 통과·실패 여부는 `stdout` 데이터로 출력하고, 프로세스 종료 코드(`0`, `2`~`6`)는 증거 수집의 완결성과 신뢰성만 나타낸다.
+모든 샤드 검증을 마친 실패(red) 스위트는 종료 코드 `0`을 반환한다. CI 통과·실패 여부는 `stdout` 데이터로 출력하고 프로세스 종료 코드(`0`, `2`~`6`)는 증거 수집의 완결성과 신뢰성만 나타낸다.
 
 ```text
 $ cubrid-ci collect 7990 --commit <40-hex-sha>
@@ -154,9 +154,9 @@ cubrid-ci verify empty.json --pr 7990 --pr-head <40-hex-sha> --since 2026-11-03T
         └── binaries/<shard>/
 ```
 
-- **재실행 계보(`v3`)**: `/run rerun` 실행은 `collect` 작업 로그에서 `RERUN_FROM`을 읽어 최대 깊이 32까지 원본 요약을 재귀 검증하고, `partial` 또는 선택 케이스가 0건인 `carried_forward` 판정을 `suite-summary-v3`에 기록한다.
-- **베이스라인(`collect-base`)**: 전용 베어 Git 캐시에서 `git merge-base --all`을 실행해 작업 브랜치를 건드리지 않는다. 머지 베이스가 0개이거나 2개 이상이면 미해결(`exit 3`)로 실패하며 결정 영수증을 보존한다.
-- **이전 시도(`--attempt`)**: `--run-id`가 필수이며, 원격 증거 서버 URL이 시도 번호로 구분되지 않기 때문에 이전 시도는 이미 로컬에 검증 저장된 `summary.json`만 재사용한다.
+- **재실행 계보(`v3`).** `/run rerun` 실행은 `collect` 작업 로그에서 `RERUN_FROM`을 읽어 최대 깊이 32까지 원본 요약을 재귀 검증하고 `partial` 또는 선택 케이스가 0건인 `carried_forward` 판정을 `suite-summary-v3`에 기록한다.
+- **베이스라인(`collect-base`).** 전용 베어 Git 캐시에서 `git merge-base --all`을 실행해 작업 브랜치를 건드리지 않는다. 머지 베이스가 0개이거나 2개 이상이면 미해결(`exit 3`)로 실패하며 결정 영수증을 보존한다.
+- **이전 시도(`--attempt`).** `--run-id`가 필수다. 원격 증거 서버 URL은 시도 번호로 구분되지 않으므로 이전 시도는 이미 로컬에 검증 저장된 `summary.json`만 재사용한다.
 
 ### 설정 및 환경 변수
 
@@ -169,16 +169,16 @@ cubrid-ci verify empty.json --pr 7990 --pr-head <40-hex-sha> --since 2026-11-03T
 | `CUBRID_CI_GH_TIMEOUT` | `120s` | `gh api` 작업·로그 호출 제한 시간(만료 시 프로세스 그룹 `SIGKILL`) |
 | `cubrid-pr-status` 탐색 | `PATH`, 그다음 `$HOME/my-cubrid/bin/cubrid-pr-status` | 최소 `PATH`를 쓰는 에이전트 셸을 위한 폴백 경로 |
 
-## 아키텍처와 개발
+## 개발과 라이선스
 
-상세 설계 문서는 [ARCHITECTURE.ko.md](./ARCHITECTURE.ko.md)([English](./ARCHITECTURE.md))와 [`docs/`](./docs/)에 있으며, 아키텍처 결정 기록(`docs/adr/0001`~`0015`)과 동시성 벤치마크(`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`)를 포함한다.
+상세 설계 문서는 [ARCHITECTURE.ko.md](./ARCHITECTURE.ko.md)([English](./ARCHITECTURE.md))와 [`docs/`](./docs/)에 있다. `docs/`에는 아키텍처 결정 기록(`docs/adr/0001`~`0015`)과 동시성 벤치마크(`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`)가 있다.
 
 ```sh
 just verify                          # cargo fmt --check, check, cargo test --all-targets, clippy -D warnings
 just readme-diagrams                 # regenerate Archify light/dark SVGs via scripts/build-readme-diagrams.sh
 just install                         # cargo install --path . --locked + install bundled skills
-./scripts/build-release.sh           # reproducible release build with pinned rustc 1.89.0
-./scripts/verify-release-reproducibility.sh
+just release                         # reproducible release build with pinned rustc 1.89.0
+just verify-release-reproducible     # build twice in independent clones and compare hashes
 ```
 
 `just install-skills`는 번들 스킬을 `~/.agents/skills`에 복사하고 `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/config/skills`에 심볼릭 링크를 만든다.

@@ -20,7 +20,7 @@
   </picture>
 </p>
 
-The CLI pins one exact 40-character commit SHA from a PR head (`collect`), an explicit commit (`collect-commit`), or a resolved PR merge base (`collect-base`). For each suite, it discovers the internal HTTP evidence server from the `collect` job log, downloads shard provenance, counts, JUnit XML, and completion markers concurrently under `Semaphore(40)`, reconciles every shard before publishing an atomic `summary.json`, and later audits the retained tree offline with `verify`.
+The CLI pins one exact 40-character commit SHA from a PR head (`collect`), an explicit commit (`collect-commit`), or a resolved PR merge base (`collect-base`). For each suite, it finds the internal HTTP evidence server in the `collect` job log and downloads shard provenance, counts, JUnit XML, and completion markers concurrently under `Semaphore(40)`. It reconciles every shard before it writes `summary.json` atomically. Later, `verify` audits the retained tree offline.
 
 | Tool | Language & storage | Upstream CI intake | Role in ecosystem |
 |---|---|---|---|
@@ -40,7 +40,7 @@ cubrid-ci doctor
 cubrid-ci collect
 ```
 
-Requires Rust 1.85+ (release builds pin Rust 1.89.0), authenticated `gh`, `cubrid-pr-status`, `git` for `collect-base`, and network access to CUBRID's internal evidence server.
+Building and running it requires Rust 1.85+ (release builds pin Rust 1.89.0), authenticated `gh`, `cubrid-pr-status`, `git` for `collect-base`, and network access to CUBRID's internal evidence server. Run `just --choose` in the checkout to pick a build, test, lint, or install recipe from a menu.
 
 ## Proof
 
@@ -154,9 +154,9 @@ Evidence defaults to `~/.local/share/cubrid-ci-data` (overridden by `--data-dir`
         └── binaries/<shard>/
 ```
 
-- **Rerun lineage (`v3`)**: `/run rerun` executions read `RERUN_FROM` from the `collect` job log, recursively validate the source summary up to depth 32, and record `partial` or zero-case `carried_forward` verdicts in `suite-summary-v3`.
-- **Baselines (`collect-base`)**: resolves `git merge-base --all` inside the dedicated bare cache without mutating working branches; 0 or multiple bases fail as unresolved (`exit 3`) while retaining the resolution receipt.
-- **Explicit `--attempt`**: requires `--run-id` and reuses an already validated local `summary.json` for older attempts because remote evidence-server paths are not attempt-addressable.
+- **Rerun lineage (`v3`).** `/run rerun` executions read `RERUN_FROM` from the `collect` job log, recursively validate the source summary up to depth 32, and record `partial` or zero-case `carried_forward` verdicts in `suite-summary-v3`.
+- **Baselines (`collect-base`).** `collect-base` resolves `git merge-base --all` inside the dedicated bare cache without mutating working branches. Zero or multiple bases fail as unresolved (`exit 3`), and `collect-base` keeps the resolution receipt.
+- **Explicit `--attempt`.** `--attempt` requires `--run-id` and reuses an already validated local `summary.json` for older attempts because remote evidence-server paths are not attempt-addressable.
 
 ### Configuration and environment variables
 
@@ -169,7 +169,7 @@ Evidence defaults to `~/.local/share/cubrid-ci-data` (overridden by `--data-dir`
 | `CUBRID_CI_GH_TIMEOUT` | `120s` | Per-call timeout for `gh api` jobs and logs (process-group `SIGKILL` on expiry) |
 | `cubrid-pr-status` lookup | `PATH`, then `$HOME/my-cubrid/bin/cubrid-pr-status` | Fallback path when minimal agent shells omit `~/my-cubrid/bin` |
 
-## Architecture and development
+## Development and license
 
 Detailed design documentation lives in [ARCHITECTURE.md](./ARCHITECTURE.md) ([한국어](./ARCHITECTURE.ko.md)) and [`docs/`](./docs/), including Architecture Decision Records (`docs/adr/0001` through `0015`) and the fetch-concurrency benchmark (`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`).
 
@@ -177,8 +177,8 @@ Detailed design documentation lives in [ARCHITECTURE.md](./ARCHITECTURE.md) ([�
 just verify                          # cargo fmt --check, check, cargo test --all-targets, clippy -D warnings
 just readme-diagrams                 # regenerate Archify light/dark SVGs via scripts/build-readme-diagrams.sh
 just install                         # cargo install --path . --locked + install bundled skills
-./scripts/build-release.sh           # reproducible release build with pinned rustc 1.89.0
-./scripts/verify-release-reproducibility.sh
+just release                         # reproducible release build with pinned rustc 1.89.0
+just verify-release-reproducible     # build twice in independent clones and compare hashes
 ```
 
 `just install-skills` copies bundled skills into `~/.agents/skills` and symlinks them into `~/.claude/skills`, `~/.codex/skills`, and `~/.gemini/config/skills`.
