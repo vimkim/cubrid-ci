@@ -16,6 +16,7 @@ use crate::error::AppError;
 use crate::model::Suite;
 use crate::observation::{AcquisitionLedger, CollectionObservation, ObservationParameters};
 use crate::storage::write_json_atomic;
+use crate::tested::TestedRevisions;
 
 const MAX_STATUS_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -84,6 +85,9 @@ pub struct SuiteResult {
     pub execution: Option<ExecutionIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<PathBuf>,
+    /// Absent for evidence from before the workflow's checkout record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested: Option<TestedRevisions>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -197,8 +201,13 @@ impl CollectResult {
             && let Ok(bytes) = std::fs::read(self.output_dir.join(path))
             && let Ok(summary) = serde_json::from_slice::<crate::gha_evidence::SuiteSummary>(&bytes)
         {
+            let tested = result
+                .tested
+                .as_ref()
+                .map(|tested| format!("; {}", tested.human_summary()))
+                .unwrap_or_default();
             return format!(
-                "{name}: {} ({} failed / {} executed)",
+                "{name}: {} ({} failed / {} executed){tested}",
                 ci_state.unwrap_or(&summary.ci_state),
                 summary.counts.failures + summary.counts.errors,
                 summary.counts.run
@@ -731,6 +740,7 @@ async fn select_suite(
                 status: None,
                 execution: None,
                 summary: None,
+                tested: None,
             },
             None,
         );
@@ -742,6 +752,7 @@ async fn select_suite(
                 status: None,
                 execution: None,
                 summary: None,
+                tested: None,
             },
             None,
         );
@@ -799,8 +810,19 @@ async fn select_suite(
             binary_bytes_remaining: binaries.total_remaining,
             binary_consumption: binaries.consumption,
         };
-        return match crate::gha_evidence::collect_suite(request).await {
-            Ok(_) => (
+        let collected = crate::gha_evidence::collect_suite(request)
+            .await
+            .and_then(|summary| match &summary.tested {
+                Some(tested) if snapshot.is_baseline() && tested.engine.merge.is_some() => {
+                    Err(AppError::Unavailable(format!(
+                        "run {run_id} {}, so it is no exact merge-base baseline",
+                        tested.human_summary()
+                    )))
+                }
+                _ => Ok(summary),
+            });
+        return match collected {
+            Ok(summary) => (
                 SuiteResult {
                     state: SuiteState::Completed,
                     status: Some(status.clone()),
@@ -809,6 +831,7 @@ async fn select_suite(
                         "providers/github-actions/runs/{run_id}/attempts/{attempt}/{}/summary.json",
                         suite.job_name()
                     ))),
+                    tested: summary.tested,
                 },
                 None,
             ),
@@ -831,6 +854,7 @@ async fn select_suite(
             status: Some(status.clone()),
             execution: Some(execution),
             summary: None,
+            tested: None,
         },
         None,
     )
@@ -848,6 +872,7 @@ fn failed_suite(suite: Suite, error: AppError) -> (SuiteResult, Option<CollectIs
             status: None,
             execution: None,
             summary: None,
+            tested: None,
         },
         Some(CollectIssue {
             suite: suite.job_name().to_owned(),
@@ -881,6 +906,7 @@ fn failed_suite_with_identity(
             status: Some(status),
             execution: Some(execution),
             summary: None,
+            tested: None,
         },
         Some(issue),
     )
@@ -964,6 +990,14 @@ pub(crate) struct StatusSnapshot {
     pub(crate) checks: Vec<StatusCheck>,
     #[serde(skip)]
     pub(crate) raw_json: Vec<u8>,
+}
+
+impl StatusSnapshot {
+    fn is_baseline(&self) -> bool {
+        self.selection
+            .as_ref()
+            .is_some_and(|selection| selection.baseline.is_some())
+    }
 }
 
 #[derive(Debug, Deserialize)]

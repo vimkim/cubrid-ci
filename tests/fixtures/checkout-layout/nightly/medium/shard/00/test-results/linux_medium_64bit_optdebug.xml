@@ -1,0 +1,3 @@
+<testsuite tests="1">
+    <testcase classname="medium/_02_xtests/cases" name="medium/_02_xtests/cases/10002_count_star.sql" file="cubrid-testcases/medium/_02_xtests/cases/10002_count_star.sql" time="0.015"></testcase>
+</testsuite>

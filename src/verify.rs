@@ -396,6 +396,7 @@ pub fn run(args: &VerifyArgs) -> Result<VerificationReport, AppError> {
                     suite,
                     result,
                     &parsed.commit,
+                    baseline_relationship,
                     include_binaries,
                     &mut findings,
                 ),
@@ -966,6 +967,7 @@ fn verify_suite(
     name: &str,
     result: &crate::gha_collect::SuiteResult,
     commit: &str,
+    is_baseline: bool,
     include_binaries: bool,
     findings: &mut Findings,
 ) -> SuiteVerification {
@@ -1009,7 +1011,23 @@ fn verify_suite(
         commit,
         include_binaries,
     ) {
-        Ok(sources) => {
+        Ok((summary, sources)) => {
+            let tested_merge = summary
+                .tested
+                .as_ref()
+                .is_some_and(|tested| tested.engine.merge.is_some());
+            let contradiction = if summary.tested != result.tested {
+                Some("the command result's tested revisions differ from the suite summary")
+            } else if is_baseline && tested_merge {
+                Some("the suite tested a temporary merge, so it is no exact merge-base baseline")
+            } else {
+                None
+            };
+            if let Some(message) = contradiction {
+                findings.integrity(name, message);
+                verification.summary = SummaryState::Invalid;
+                return verification;
+            }
             verification.summary = SummaryState::Validated;
             verification.path = Some(path);
             verification.rerun_sources = sources;

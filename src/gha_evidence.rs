@@ -24,6 +24,7 @@ use crate::error::AppError;
 use crate::model::Suite;
 use crate::observation::{AcquisitionLedger, AcquisitionStage};
 use crate::storage::{write_json_immutable, write_string_if_absent, write_string_immutable};
+use crate::tested::TestedRevisions;
 
 const MAX_INDEX_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
@@ -34,6 +35,7 @@ const MAX_GITHUB_LOG_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Debug, Clone, Copy)]
 struct SuiteLayout {
     remote_name: &'static str,
+    testcase_repository: &'static str,
     shard_result: ShardResult,
 }
 
@@ -61,18 +63,22 @@ impl SuiteLayout {
         match suite {
             Suite::Medium => Self {
                 remote_name: "medium",
+                testcase_repository: "cubrid-testcases",
                 shard_result: ShardResult::SummaryInfo,
             },
             Suite::Sql => Self {
                 remote_name: "sql",
+                testcase_repository: "cubrid-testcases",
                 shard_result: ShardResult::SummaryInfo,
             },
             Suite::Shell => Self {
                 remote_name: "shell",
+                testcase_repository: "cubrid-testcases-private-ex",
                 shard_result: ShardResult::TestStatus,
             },
             Suite::SqlByCci => Self {
                 remote_name: "sql_by_cci",
+                testcase_repository: "cubrid-testcases",
                 shard_result: ShardResult::Junit,
             },
         }
@@ -115,8 +121,19 @@ pub struct SuiteSummary {
     pub failures: Vec<FailureRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// Present from schema v4 on. Earlier layouts tested the selected commit itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested: Option<TestedRevisions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rerun: Option<RerunSource>,
+}
+
+impl SuiteSummary {
+    fn tested_engine<'a>(&'a self, commit: &'a str) -> &'a str {
+        self.tested
+            .as_ref()
+            .map_or(commit, |tested| tested.engine.sha.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -444,6 +461,31 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
         AcquisitionStage::PlanMetadata,
     )?;
     let plan = parse_split_meta(&split_meta)?;
+    let tested = if plan.testcases.is_some() {
+        None
+    } else {
+        Some(
+            fetch_tested_revisions(
+                &request,
+                &client,
+                &run_root,
+                &plan,
+                &resolution.jobs,
+                &run_context.diagnostic_logs,
+                &provider_raw,
+            )
+            .await?,
+        )
+    };
+    let tested_engine = tested
+        .as_ref()
+        .map_or(request.commit, |tested| tested.engine.sha.as_str());
+    let shard_records_testcases = plan.testcases.is_some();
+    let planned_testcases = plan
+        .testcases
+        .clone()
+        .or_else(|| tested.as_ref().map(TestcaseProvenance::planned))
+        .expect("a plan without testcases has a checkout record");
     let source_run = rerun_source_run(&run_context, &plan, &provider_raw, layout.remote_name)?;
     let source = if let Some(source_run) = source_run {
         Some(collect_rerun_source(&request, source_run, &provider_raw).await?)
@@ -586,7 +628,7 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
         )?;
         let verdict = verdict.trim();
         let summary = SuiteSummary {
-            schema_version: 3,
+            schema_version: summary_version(tested.is_some(), true),
             suite: request.suite.job_name().to_owned(),
             ci_state: source_summary.ci_state.clone(),
             collection_state: "complete".to_owned(),
@@ -598,6 +640,7 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
             shards: Vec::new(),
             failures: Vec::new(),
             commit: Some(request.commit.to_owned()),
+            tested,
             rerun: Some(RerunSource {
                 mode: RerunMode::CarriedForward,
                 ..source_link.clone()
@@ -660,24 +703,26 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
                         diagnostic_logs,
                     ),
                 )?;
-                at_fetch_stage(
-                    AcquisitionStage::TestcaseProvenance,
-                    classify_pipeline_fetch(
-                        fetch_text(
-                            client,
-                            fetch_permits,
-                            shard_root.join("tc.read").unwrap(),
-                            MAX_INDEX_BYTES,
-                            &provider_raw.join(format!("shards/{shard}/tc.read")),
-                        )
-                        .await,
-                        jobs,
-                        provider_raw,
-                        &format!("shard {shard} testcase provenance"),
-                        false,
-                        diagnostic_logs,
-                    ),
-                )?;
+                if shard_records_testcases {
+                    at_fetch_stage(
+                        AcquisitionStage::TestcaseProvenance,
+                        classify_pipeline_fetch(
+                            fetch_text(
+                                client,
+                                fetch_permits,
+                                shard_root.join("tc.read").unwrap(),
+                                MAX_INDEX_BYTES,
+                                &provider_raw.join(format!("shards/{shard}/tc.read")),
+                            )
+                            .await,
+                            jobs,
+                            provider_raw,
+                            &format!("shard {shard} testcase provenance"),
+                            false,
+                            diagnostic_logs,
+                        ),
+                    )?;
+                }
                 if let Some(result_file) = layout.shard_result.file() {
                     at_fetch_stage(
                         AcquisitionStage::WorkflowResult,
@@ -851,7 +896,6 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
     let mut counts = TestCounts::default();
     let mut junit_failures: BTreeMap<(String, String), JunitCase> = BTreeMap::new();
     let mut selected_build: Option<BuildProvenance> = None;
-    let mut selected_testcases: Option<TestcaseProvenance> = None;
     let mut workflow_passed = 0_u64;
     let mut workflow_failed = 0_u64;
     let mut workflow_skipped = 0_u64;
@@ -867,15 +911,11 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
             &provider_raw.join(format!("shards/{shard}/build.read")),
             MAX_INDEX_BYTES,
         )?;
-        let testcase_text = read_bounded_text(
-            &provider_raw.join(format!("shards/{shard}/tc.read")),
-            MAX_INDEX_BYTES,
-        )?;
         let build = parse_build_provenance(&build_text)?;
-        if !build.sha.eq_ignore_ascii_case(request.commit) {
+        if !build.sha.eq_ignore_ascii_case(tested_engine) {
             return Err(AppError::Integrity(format!(
-                "shard {shard} build SHA {} does not match selected commit {}",
-                build.sha, request.commit
+                "shard {shard} build SHA {} does not match tested Engine {tested_engine}",
+                build.sha
             )));
         }
         if build.run_attempt.is_none() {
@@ -893,22 +933,19 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
             )));
         }
         selected_build.get_or_insert_with(|| build.clone());
-        let testcases = parse_testcase_provenance(&testcase_text)?;
-        if selected_testcases
-            .as_ref()
-            .is_some_and(|selected| selected != &testcases)
-        {
-            return Err(AppError::Integrity(format!(
-                "{} shards do not identify one testcase revision and branch",
-                request.suite
-            )));
-        }
-        selected_testcases.get_or_insert_with(|| testcases.clone());
-        if testcases.sha != plan.testcase_sha || testcases.branch != plan.testcase_branch {
-            return Err(AppError::Integrity(format!(
-                "shard {shard} testcase provenance disagrees with the {} plan",
-                request.suite
-            )));
+        // Since the `[checkout]` record, a shard job stops unless its tree is at
+        // the plan's revision, and publishes no record of its own.
+        if shard_records_testcases {
+            let testcases = parse_testcase_provenance(&read_bounded_text(
+                &provider_raw.join(format!("shards/{shard}/tc.read")),
+                MAX_INDEX_BYTES,
+            )?)?;
+            if testcases != planned_testcases {
+                return Err(AppError::Integrity(format!(
+                    "shard {shard} testcase provenance disagrees with the {} plan",
+                    request.suite
+                )));
+            }
         }
 
         let _results_index = read_bounded_text(
@@ -1063,7 +1100,7 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
         shards.push(ShardSummary {
             index: shard,
             build,
-            testcases,
+            testcases: planned_testcases.clone(),
             junit_files,
         });
     }
@@ -1193,7 +1230,7 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
     }
 
     let summary = SuiteSummary {
-        schema_version: if source.is_some() { 3 } else { 2 },
+        schema_version: summary_version(tested.is_some(), source.is_some()),
         suite: request.suite.job_name().to_owned(),
         ci_state: if unreported {
             if verdict == "pass" {
@@ -1213,10 +1250,78 @@ pub(crate) async fn collect_suite(request: SuiteRequest<'_>) -> Result<SuiteSumm
         counts,
         shards,
         failures,
-        commit: source.as_ref().map(|_| request.commit.to_owned()),
+        commit: (tested.is_some() || source.is_some()).then(|| request.commit.to_owned()),
+        tested,
         rerun: source.map(|(_, link)| link),
     };
     publish_summary(&request, &provider_raw, &suite_dir, summary, binary_records)
+}
+
+/// Acquires the checkout record, and the merge bundle when the plan names
+/// another Engine than the selected commit.
+async fn fetch_tested_revisions(
+    request: &SuiteRequest<'_>,
+    client: &Client,
+    run_root: &Url,
+    plan: &SplitPlan,
+    jobs: &[ActionJob],
+    diagnostic_logs: &DiagnosticLogs,
+    provider_raw: &Path,
+) -> Result<TestedRevisions, AppError> {
+    let checkout = record_suite_fetch(
+        classify_pipeline_fetch(
+            fetch_text(
+                client,
+                request.fetch_permits,
+                run_root.join("plan/checkout").unwrap(),
+                MAX_INDEX_BYTES,
+                &provider_raw.join(CHECKOUT_RECORD),
+            )
+            .await,
+            jobs,
+            provider_raw,
+            "checkout record",
+            false,
+            diagnostic_logs,
+        ),
+        request.acquisition,
+        request.suite,
+        AcquisitionStage::TestcaseProvenance,
+    )?;
+    let engine = plan.recorded_engine()?;
+    let bundle = if engine == request.commit {
+        None
+    } else {
+        Some(record_suite_fetch(
+            fetch_bytes(
+                client,
+                request.fetch_permits,
+                run_root.join("../merge/cubrid.bundle").unwrap(),
+                MAX_TEXT_BYTES,
+                &provider_raw.join(ENGINE_BUNDLE),
+                false,
+            )
+            .await,
+            request.acquisition,
+            request.suite,
+            AcquisitionStage::BuildProvenance,
+        )?)
+    };
+    TestedRevisions::establish(
+        request.commit,
+        engine,
+        SuiteLayout::for_suite(request.suite).testcase_repository,
+        &checkout,
+        bundle.as_deref(),
+    )
+}
+
+const fn summary_version(has_checkout_record: bool, is_rerun: bool) -> u32 {
+    match (has_checkout_record, is_rerun) {
+        (true, _) => 4,
+        (false, true) => 3,
+        (false, false) => 2,
+    }
 }
 
 fn publish_summary(
@@ -1266,23 +1371,26 @@ fn publish_summary(
 
 fn validate_summary_schema(bytes: &[u8]) -> Result<(), AppError> {
     let value: serde_json::Value = serde_json::from_slice(bytes)?;
-    let (name, schema) = if value["schema_version"] == 3 {
-        (
+    let (name, schema) = match value["schema_version"].as_u64() {
+        Some(4) => (
+            "suite-summary-v4",
+            include_str!("../schema/suite-summary-v4.schema.json"),
+        ),
+        Some(3) => (
             "suite-summary-v3",
             include_str!("../schema/suite-summary-v3.schema.json"),
-        )
-    } else {
-        (
+        ),
+        _ => (
             "suite-summary-v2",
             include_str!("../schema/suite-summary-v2.schema.json"),
-        )
+        ),
     };
     validate_json_schema(name, schema, bytes)
 }
 
 fn rerun_source_run(
     context: &RunContext,
-    plan: &SqlPlan,
+    plan: &SplitPlan,
     raw: &Path,
     suite: &str,
 ) -> Result<Option<u64>, AppError> {
@@ -1409,16 +1517,13 @@ async fn collect_rerun_source(
         &raw.join("plan/split.meta"),
         MAX_INDEX_BYTES,
     )?)?;
-    let source_plan = parse_split_meta(&read_bounded_text(
-        &request
-            .evidence_dir
-            .join(&relative)
-            .parent()
-            .unwrap()
-            .join("raw/plan/split.meta"),
-        MAX_INDEX_BYTES,
-    )?)?;
-    check_rerun_plan(&plan, &source_plan, request.commit)?;
+    check_rerun_plan(
+        &plan,
+        request.evidence_dir,
+        &relative,
+        &summary,
+        request.commit,
+    )?;
     Ok((
         summary,
         RerunSource {
@@ -1484,7 +1589,7 @@ pub(crate) fn verify_retained_suite(
     attempt: u64,
     commit: &str,
     include_binaries: bool,
-) -> Result<Vec<VerifiedRerunSource>, AppError> {
+) -> Result<(SuiteSummary, Vec<VerifiedRerunSource>), AppError> {
     let retained = validate_retained_summary(
         evidence_dir,
         suite,
@@ -1523,7 +1628,7 @@ pub(crate) fn verify_retained_suite(
         lineage.push(link.run_id);
         child = (link.run_id, link.attempt, source);
     }
-    Ok(sources)
+    Ok((retained.summary, sources))
 }
 
 fn verify_rerun_link(
@@ -1567,11 +1672,7 @@ fn verify_rerun_link(
     }
     let text = |name: &str| retained_text(evidence_dir, &child_raw.join(name));
     let plan = parse_split_meta(&text("plan/split.meta")?)?;
-    let source_plan = parse_split_meta(&retained_text(
-        evidence_dir,
-        &source_execution.join("raw/plan/split.meta"),
-    )?)?;
-    check_rerun_plan(&plan, &source_plan, commit)?;
+    check_rerun_plan(&plan, evidence_dir, &link.summary, &source.summary, commit)?;
     match link.mode {
         RerunMode::Partial if plan.total > 0 => {}
         RerunMode::CarriedForward if plan.total == 0 => {
@@ -1652,9 +1753,27 @@ fn check_rerun_source_run(
     }
 }
 
-fn check_rerun_plan(plan: &SqlPlan, source_plan: &SqlPlan, commit: &str) -> Result<(), AppError> {
-    if plan.engine_sha.as_deref() != Some(commit)
-        || plan.rerun_since.as_deref() != Some(source_plan.testcase_sha.as_str())
+/// Requires the rerun to test the source's Engine, and to select changed cases
+/// since the testcase revision the source tested.
+fn check_rerun_plan(
+    plan: &SplitPlan,
+    evidence_dir: &Path,
+    source_path: &Path,
+    source: &SuiteSummary,
+    commit: &str,
+) -> Result<(), AppError> {
+    let source_testcases = match &source.tested {
+        Some(tested) => Some(tested.testcases.sha.clone()),
+        None => parse_split_meta(&retained_text(
+            evidence_dir,
+            &source_path.with_file_name("raw/plan/split.meta"),
+        )?)?
+        .testcases
+        .map(|testcases| testcases.sha),
+    };
+    if plan.engine_sha.as_deref() != Some(source.tested_engine(commit))
+        || plan.rerun_since.is_none()
+        || plan.rerun_since != source_testcases
     {
         return Err(AppError::Integrity(
             "rerun plan Engine SHA or source testcase revision disagrees with the validated source"
@@ -1665,7 +1784,7 @@ fn check_rerun_plan(plan: &SqlPlan, source_plan: &SqlPlan, commit: &str) -> Resu
 }
 
 struct ZeroCaseRerun<'a> {
-    plan: &'a SqlPlan,
+    plan: &'a SplitPlan,
     planned_shards: &'a [String],
     published_shards: &'a [String],
     plan_table: &'a BTreeMap<String, u64>,
@@ -2228,6 +2347,7 @@ fn job_is_relevant_to_suite(job: &ActionJob, suite: &str) -> bool {
     if name == "gate"
         || name == "plan"
         || name.starts_with("plan ")
+        || name == "merge"
         || name == "build status"
         || name.starts_with("build (")
     {
@@ -2491,8 +2611,28 @@ async fn fetch_text(
     limit: usize,
     destination: &Path,
 ) -> Result<String, FetchFailure> {
+    let bytes = fetch_bytes(client, fetch_permits, url.clone(), limit, destination, true).await?;
+    String::from_utf8(bytes).map_err(|_| {
+        FetchFailure::new(
+            &url,
+            0,
+            AppError::Malformed(format!("GET {url} is not UTF-8 text")),
+        )
+    })
+}
+
+/// Retains one response body with its receipt, or rereads a retained one.
+/// `text` refuses a body that is not UTF-8 before it is retained.
+async fn fetch_bytes(
+    client: &Client,
+    fetch_permits: &Semaphore,
+    url: Url,
+    limit: usize,
+    destination: &Path,
+    text: bool,
+) -> Result<Vec<u8>, FetchFailure> {
     if destination.exists() {
-        return read_verified_text(destination, limit)
+        return read_verified(destination, limit)
             .map_err(|error| FetchFailure::new(&url, 0, error));
     }
     let _permit = fetch_permits.acquire().await.map_err(|_| {
@@ -2591,23 +2731,23 @@ async fn fetch_text(
             AppError::storage(temporary.path(), source),
         )
     })?;
-    let text = String::from_utf8(bytes).map_err(|_| {
-        FetchFailure::new(
+    if text && std::str::from_utf8(&bytes).is_err() {
+        return Err(FetchFailure::new(
             &url,
             size as u64,
             AppError::Malformed(format!("GET {url} is not UTF-8 text")),
-        )
-    })?;
-    write_text_receipt(destination, text.as_bytes())
+        ));
+    }
+    write_text_receipt(destination, &bytes)
         .map_err(|error| FetchFailure::new(&url, size as u64, error))?;
     match temporary.persist_noclobber(destination) {
         Ok(_) => {
             sync_directory(parent).map_err(|error| FetchFailure::new(&url, size as u64, error))?
         }
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let existing = read_bounded_text(destination, limit)
+            let existing = read_bounded(destination, limit)
                 .map_err(|error| FetchFailure::new(&url, size as u64, error))?;
-            if existing != text {
+            if existing != bytes {
                 return Err(FetchFailure::new(
                     &url,
                     size as u64,
@@ -2626,10 +2766,10 @@ async fn fetch_text(
             ));
         }
     }
-    Ok(text)
+    Ok(bytes)
 }
 
-fn read_bounded_text(path: &Path, limit: usize) -> Result<String, AppError> {
+fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, AppError> {
     let mut bytes = Vec::new();
     fs::File::open(path)
         .and_then(|file| file.take((limit + 1) as u64).read_to_end(&mut bytes))
@@ -2640,7 +2780,11 @@ fn read_bounded_text(path: &Path, limit: usize) -> Result<String, AppError> {
             path.display()
         )));
     }
-    String::from_utf8(bytes).map_err(|_| {
+    Ok(bytes)
+}
+
+fn read_bounded_text(path: &Path, limit: usize) -> Result<String, AppError> {
+    String::from_utf8(read_bounded(path, limit)?).map_err(|_| {
         AppError::Integrity(format!(
             "retained evidence is not UTF-8 text: {}",
             path.display()
@@ -2696,8 +2840,8 @@ fn write_text_receipt(destination: &Path, bytes: &[u8]) -> Result<(), AppError> 
     )
 }
 
-fn read_verified_text(path: &Path, limit: usize) -> Result<String, AppError> {
-    let text = read_bounded_text(path, limit)?;
+fn read_verified(path: &Path, limit: usize) -> Result<Vec<u8>, AppError> {
+    let bytes = read_bounded(path, limit)?;
     let receipt_path = text_receipt_path(path)?;
     let receipt_bytes = fs::read(&receipt_path).map_err(|error| {
         AppError::Integrity(format!(
@@ -2714,15 +2858,15 @@ fn read_verified_text(path: &Path, limit: usize) -> Result<String, AppError> {
     let file_name = path.file_name().and_then(|name| name.to_str());
     if receipt.schema_version != 1
         || Some(receipt.file_name.as_str()) != file_name
-        || receipt.size_bytes != text.len() as u64
-        || receipt.sha256 != hex::encode(Sha256::digest(text.as_bytes()))
+        || receipt.size_bytes != bytes.len() as u64
+        || receipt.sha256 != hex::encode(Sha256::digest(&bytes))
     {
         return Err(AppError::Integrity(format!(
             "retained raw evidence disagrees with its receipt: {}",
             path.display()
         )));
     }
-    Ok(text)
+    Ok(bytes)
 }
 
 fn directory_entries(html: &str, directories: bool) -> Result<Vec<String>, AppError> {
@@ -2815,7 +2959,7 @@ fn parse_testcase_provenance(value: &str) -> Result<TestcaseProvenance, AppError
     let fields = parse_key_values(value)?;
     let sha = fields
         .get("tc_sha")
-        .filter(|value| value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .filter(|value| is_object_id(value))
         .ok_or_else(|| AppError::Malformed("tc.read has no valid tc_sha".to_owned()))?;
     let branch = fields
         .get("tc_branch")
@@ -2846,18 +2990,44 @@ fn parse_failed_list(value: &str) -> Result<Vec<(String, String)>, AppError> {
         .collect()
 }
 
+const CHECKOUT_RECORD: &str = "plan/checkout";
+const ENGINE_BUNDLE: &str = "merge/cubrid.bundle";
+
 #[derive(Debug)]
-struct SqlPlan {
+struct SplitPlan {
     total: u64,
     parallelism: u64,
-    testcase_sha: String,
-    testcase_branch: String,
+    /// Recorded here until the workflow moved it to `plan/checkout`.
+    testcases: Option<TestcaseProvenance>,
     engine_sha: Option<String>,
     rerun_since: Option<String>,
     carry_forward: bool,
 }
 
-fn parse_split_meta(value: &str) -> Result<SqlPlan, AppError> {
+impl SplitPlan {
+    /// The Engine commit that a plan with a checkout record must name.
+    fn recorded_engine(&self) -> Result<&str, AppError> {
+        self.engine_sha
+            .as_deref()
+            .filter(|sha| is_object_id(sha))
+            .ok_or_else(|| AppError::Malformed("split.meta has no valid sha".to_owned()))
+    }
+}
+
+impl TestcaseProvenance {
+    fn planned(tested: &TestedRevisions) -> Self {
+        Self {
+            sha: tested.testcases.sha.clone(),
+            branch: tested.testcases.source.clone(),
+        }
+    }
+}
+
+fn is_object_id(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn parse_split_meta(value: &str) -> Result<SplitPlan, AppError> {
     let fields = parse_key_values(value)?;
     let field = |name| {
         fields
@@ -2871,23 +3041,29 @@ fn parse_split_meta(value: &str) -> Result<SqlPlan, AppError> {
     let parallelism = field("par")?
         .parse()
         .map_err(|_| AppError::Malformed("split.meta has invalid par".to_owned()))?;
-    let testcase_sha = field("tc_sha")?;
-    if testcase_sha.len() != 40 || !testcase_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(AppError::Malformed(
-            "split.meta has invalid tc_sha".to_owned(),
-        ));
-    }
-    let testcase_branch = field("tc_branch")?;
-    if testcase_branch.is_empty() {
-        return Err(AppError::Malformed(
-            "split.meta has empty tc_branch".to_owned(),
-        ));
-    }
-    Ok(SqlPlan {
+    let testcases = if fields.contains_key("tc_sha") || fields.contains_key("tc_branch") {
+        let (sha, branch) = (field("tc_sha")?, field("tc_branch")?);
+        if !is_object_id(sha) {
+            return Err(AppError::Malformed(
+                "split.meta has invalid tc_sha".to_owned(),
+            ));
+        }
+        if branch.is_empty() {
+            return Err(AppError::Malformed(
+                "split.meta has empty tc_branch".to_owned(),
+            ));
+        }
+        Some(TestcaseProvenance {
+            sha: sha.to_owned(),
+            branch: branch.to_owned(),
+        })
+    } else {
+        None
+    };
+    Ok(SplitPlan {
         total,
         parallelism,
-        testcase_sha: testcase_sha.to_owned(),
-        testcase_branch: testcase_branch.to_owned(),
+        testcases,
         engine_sha: fields
             .get("sha")
             .map(|value| value.trim_matches('\'').to_owned()),
@@ -3243,15 +3419,18 @@ pub(crate) fn validate_retained_summary(
             .commit
             .as_deref()
             .is_some_and(|summary_commit| summary_commit != commit)
-        || summary
-            .shards
-            .iter()
-            .any(|shard| !shard.build.sha.eq_ignore_ascii_case(commit))
+        || summary.shards.iter().any(|shard| {
+            !shard
+                .build
+                .sha
+                .eq_ignore_ascii_case(summary.tested_engine(commit))
+        })
     {
         return Err(AppError::Integrity(format!(
             "stored immutable summary does not match {suite} run {run_id} attempt {attempt}"
         )));
     }
+    check_tested_revisions(evidence_dir, &execution, suite, commit, &summary)?;
     check_summary_counts(&summary)?;
     check_outcome(&summary)?;
     check_failure_files(evidence_dir, &execution, &summary)?;
@@ -3259,6 +3438,46 @@ pub(crate) fn validate_retained_summary(
         validate_binary_inventory(evidence_dir, &execution)?;
     }
     Ok(RetainedSummary { summary, sha256 })
+}
+
+/// Proves the recorded revisions again from the retained checkout record and
+/// merge bundle. Earlier layouts record none: their Engine is the commit itself.
+fn check_tested_revisions(
+    evidence_dir: &Path,
+    execution: &Path,
+    suite: Suite,
+    commit: &str,
+    summary: &SuiteSummary,
+) -> Result<(), AppError> {
+    let Some(recorded) = &summary.tested else {
+        return Ok(());
+    };
+    let raw = execution.join("raw");
+    let plan = parse_split_meta(&retained_text(evidence_dir, &raw.join("plan/split.meta"))?)?;
+    let engine = plan.recorded_engine()?;
+    let bundle = (engine != commit)
+        .then(|| read_retained(evidence_dir, &raw.join(ENGINE_BUNDLE)))
+        .transpose()?;
+    let established = TestedRevisions::establish(
+        commit,
+        engine,
+        SuiteLayout::for_suite(suite).testcase_repository,
+        &retained_text(evidence_dir, &raw.join(CHECKOUT_RECORD))?,
+        bundle.as_deref(),
+    )?;
+    let testcases = TestcaseProvenance::planned(&established);
+    if *recorded != established
+        || summary
+            .shards
+            .iter()
+            .any(|shard| shard.testcases != testcases)
+    {
+        return Err(AppError::Integrity(format!(
+            "stored summary revisions disagree with the retained checkout record for {suite} run {} attempt {}",
+            summary.run_id, summary.attempt
+        )));
+    }
+    Ok(())
 }
 
 fn check_summary_counts(summary: &SuiteSummary) -> Result<(), AppError> {
@@ -3868,6 +4087,17 @@ mod tests {
             check_rerun_source_run(source, child(2).as_bytes(), 1, (2, 1)),
             Err(AppError::Integrity(_))
         ));
+    }
+
+    #[test]
+    fn failed_merge_job_explains_every_suite_it_stopped() {
+        let job: ActionJob = serde_json::from_str(
+            r#"{"id":1,"name":"merge","run_attempt":1,"conclusion":"failure"}"#,
+        )
+        .unwrap();
+        for suite in ["medium", "sql", "shell", "sql_by_cci"] {
+            assert!(job_is_relevant_to_suite(&job, suite));
+        }
     }
 
     #[test]

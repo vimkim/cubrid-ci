@@ -601,6 +601,143 @@
         },
         "summary": {
           "type": "string"
+        },
+        "tested": {
+          "type": "object",
+          "required": [
+            "engine",
+            "testcases",
+            "testtools"
+          ],
+          "properties": {
+            "engine": {
+              "type": "object",
+              "required": [
+                "sha"
+              ],
+              "properties": {
+                "sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "merge": {
+                  "type": "object",
+                  "required": [
+                    "head",
+                    "base"
+                  ],
+                  "properties": {
+                    "head": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    "base": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "testcases": {
+              "type": "object",
+              "required": [
+                "repository",
+                "source",
+                "sha"
+              ],
+              "properties": {
+                "repository": {
+                  "enum": [
+                    "cubrid-testcases",
+                    "cubrid-testcases-private-ex"
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "merge": {
+                  "type": "object",
+                  "required": [
+                    "head",
+                    "base",
+                    "base_source"
+                  ],
+                  "properties": {
+                    "head": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    "base": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    "base_source": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "testtools": {
+              "type": "object",
+              "required": [
+                "repository",
+                "source",
+                "sha"
+              ],
+              "properties": {
+                "repository": {
+                  "enum": [
+                    "cubrid-testtools"
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "merge": {
+                  "type": "object",
+                  "required": [
+                    "head",
+                    "base",
+                    "base_source"
+                  ],
+                  "properties": {
+                    "head": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    "base": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    "base_source": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

@@ -33,3 +33,18 @@ Live verification found a separate source SQL contradiction: shard 01 reports
 JUnit paths are `sql/_05_plcsql/_01_testspec/_05_bug_fix/cbrd-27556/cases/33_static_sql_group_by_having_alias.sql`
 and `sql/_05_plcsql/_01_testspec/_05_bug_fix/cbrd-27556/cases/33_static_sql_group_by_having_alias_error.sql`.
 The collector must continue to reject this source evidence.
+
+## Checkout layout
+
+`checkout-layout/` holds medium evidence from the workflow after CUBRID/cubrid#9144:
+
+- `source/`: run `49782146853`, PR9287 head `548d0700b71838d5c6a39462f701c6040b9581c5`
+  merged with `5ec2446b1cd5f042a22b5f7e7607c6dfed1d9d5c`.
+- `rerun/`: run `49801000057`, a zero-case rerun of that run.
+- `nightly/`: run `49831927827`, a dispatch without a PR that tests
+  `bcd8e54448be160528850060edc971b031c31267` itself.
+
+`plan/checkout`, `build.read`, verdicts, the merge bundles, and the rerun's
+files are unchanged producer responses. The source and nightly suites are reduced
+from 975 cases to one passing case, in the plan, completion record,
+`summary_info`, and JUnit. Run JSON keeps only fields used by collection.

@@ -1,0 +1,14 @@
+{
+  "id": 49801000057,
+  "run_attempt": 1,
+  "head_sha": "bcd8e54448be160528850060edc971b031c31267",
+  "event": "issue_comment",
+  "status": "completed",
+  "conclusion": "failure",
+  "path": ".github/workflows/gha-ci.yml",
+  "created_at": "2026-12-16T12:52:18Z",
+  "updated_at": "2026-12-16T13:04:59Z",
+  "repository": {
+    "full_name": "CUBRID/cubrid"
+  }
+}

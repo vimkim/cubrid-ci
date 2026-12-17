@@ -1,0 +1,8 @@
+sha=bcd8e54448be160528850060edc971b031c31267
+mode=debug
+ns=develop
+run_id=49795245180
+run_attempt=1
+built_at=1797423873
+recipe=cubridci/cubridci:develop|-m optdebug
+workflow=gha-ci

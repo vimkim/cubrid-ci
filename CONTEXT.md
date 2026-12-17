@@ -31,6 +31,18 @@ _Avoid_: Shard result
 The exact CUBRID commit for which an evidence snapshot is requested. It is the local checkout commit for an implicit worktree request, an explicitly supplied Engine commit for commit collection, or the resolved merge base for baseline collection. An explicit PR-head collection still requires its supplied commit to equal the published head.
 _Avoid_: Current commit
 
+**Tested Engine**:
+The exact CUBRID commit that a suite execution built and ran. It is the selected commit itself, or an Engine merge of it.
+_Avoid_: Tested head
+
+**Engine merge**:
+The temporary, never pushed commit that a pull-request run tests: the PR head merged with the tip of its base branch. Its own parents prove which head it belongs to.
+_Avoid_: Merge commit of the PR, merge base
+
+**Checkout record**:
+The producer's `plan/checkout` lines that name the testcase and testtools revisions of a suite execution.
+_Avoid_: Checkout log
+
 **Suite result**:
 The outcome reported for one of CUBRID's `test_medium`, `test_sql`, `test_shell`, or `test_sql_by_cci` suites in an evidence snapshot.
 _Avoid_: Job result
@@ -78,7 +90,7 @@ The exact CUBRID commit and producing workflow execution that created the build 
 _Avoid_: Build status
 
 **Testcase provenance**:
-The exact testcase repository revision and branch read by a testcase shard.
+The exact testcase repository revision read by a testcase shard, and the branch or pin that named it.
 _Avoid_: Test source
 
 **Failure evidence**:

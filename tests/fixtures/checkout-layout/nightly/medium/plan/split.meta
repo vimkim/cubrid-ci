@@ -1,0 +1,13 @@
+total=1
+unit=dir
+sha=bcd8e54448be160528850060edc971b031c31267
+units=1
+par=1
+timed=0
+rerun_unrun=0
+rerun_short=0
+rerun_gone=0
+rerun_failed=0
+rerun_changed=0
+rerun_since=''
+build_recipe='cubridci/cubridci:develop|-m optdebug'

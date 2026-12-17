@@ -1,0 +1,13 @@
+total=0
+unit=case
+sha=5e64f26e4897bb93e1670807c7a6cc41fbd2a371
+units=0
+par=0
+timed=0
+rerun_unrun=0
+rerun_short=0
+rerun_gone=0
+rerun_failed=0
+rerun_changed=0
+rerun_since='3d7c479f7805b1f063fc83b0468b9d5c1e8ecc0e'
+build_recipe='cubridci/cubridci:develop|-m optdebug'

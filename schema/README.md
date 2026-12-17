@@ -21,6 +21,17 @@ command/v1 observation pair. Ordinary suite summaries, raw indexes, and failure 
 remain v2, while `/run rerun` suite summaries use `suite-summary-v3.schema.json`
 (ADR-0013); both versions retain their original digest/identity guarantees.
 
+Suite summary v4 describes every suite, ordinary or rerun, whose run has a
+checkout record (ADR-0016). `commit` is the selected commit. `tested.engine.sha`
+is the commit that was built, and `shards[].build.sha` equals it, not `commit`.
+`tested.engine.merge` is present when that commit is a temporary merge and names
+its parents: `head` (equal to `commit`) and `base`. `tested.testcases` and
+`tested.testtools` name the revisions and their branch or pin.
+`shards[].testcases` repeats the planned testcase revision, which each shard job
+checks before it runs. `rerun` is present only for reruns and means the same as
+in v3. Command-result v2/v3, manifest v3, and observation-result v2 define the
+same `tested` object as an optional suite field; documents without it stay valid.
+
 The verification v1 schema describes the offline `verify` report. Its
 `assessment` states whether one observation and its retained bundle are
 established, complete, and unmodified. The report is derived data; it is not

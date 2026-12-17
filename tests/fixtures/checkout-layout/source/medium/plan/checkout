@@ -1,0 +1,2 @@
+[checkout] cubrid-testcases @ tc/pr-9287 c735b0c5504bba199b4436e47518821472dfb380 + pin 5ec2446b1cd5f042a22b5f7e7607c6dfed1d9d5c follow 02e50a8d664dfec96198a74467b1b44083c94c3c -> 3d7c479f7805b1f063fc83b0468b9d5c1e8ecc0e
+[checkout] cubrid-testtools @ develop -> 01c8d8f6136f69d01e26aaec0e69962235f02efc
