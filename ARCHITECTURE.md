@@ -47,6 +47,7 @@ All 18 Rust source files under `src/` have focused roles:
 | `src/diff.rs` | `stable_test_id`, `is_safe_stable_id`, `extract_diff`, `is_retained_excerpt`, `node_index` | Computes deterministic failure IDs, extracts textual diffs, and validates forward-compatible retained excerpts |
 | `src/storage.rs` | `write_json_atomic`, `write_json_immutable`, `write_string_if_absent` | Provides crash-safe `NamedTempFile` + `sync_all` + atomic `persist` / `persist_noclobber` + parent dir sync |
 | `src/observation.rs` | `CollectionObservation`, `AcquisitionLedger`, `AcquisitionStage` | Writes append-only `request.json` / `result.json`, tracks per-shard states, and enforces suite-isolated stop flags |
+| `src/tested.rs` | `TestedRevisions`, `EngineMerge`, `Checkout` | Parses `plan/checkout` and proves the link from the selected commit to the tested Engine |
 | `src/verify.rs` | `run`, `VerificationReport`, `Assessment`, `BaselineState`, `IssueKind` | Performs zero-network, read-only offline audits of observations, manifests, summaries, reruns, and pins |
 
 ## 3. External boundaries and defensive I/O
@@ -88,8 +89,8 @@ All 18 Rust source files under `src/` have focused roles:
 
 In `CUBRID/cubrid`, `issue_comment` triggers (such as `/run rerun`) execute under the workflow's default-branch `head_sha`, not the PR commit under test ([ADR-0006](docs/adr/0006-prove-evidence-identity-from-consumer-visible-records.md), [ADR-0012](docs/adr/0012-collect-historical-commits-with-shared-validation.md)). `cubrid-ci` therefore proves commit identity from consumer-visible shard provenance:
 
-1. Every shard's `build.read` must report `sha` equal to the selected 40-character commit and a non-null `run_attempt`, and all shards within a suite must agree on one `BuildProvenance` (`sha`, `mode`, `ns`, `run_id`, `run_attempt`), allowing reused builds from an earlier build run.
-2. Every shard's `tc.read` must match `plan/split.meta` (`tc_sha`, `tc_branch`) and match across all shards.
+1. Every shard's `build.read` must report `sha` equal to the tested Engine and a non-null `run_attempt`, and all shards within a suite must agree on one `BuildProvenance` (`sha`, `mode`, `ns`, `run_id`, `run_attempt`), allowing reused builds from an earlier build run.
+2. The tested Engine is `split.meta` `sha`. `TestedRevisions::establish` (`src/tested.rs`) requires it to be the selected commit, or a merge commit whose object in `merge/cubrid.bundle` hashes to that SHA and names the selected commit as its first parent ([ADR-0016](docs/adr/0016-prove-the-tested-merge-of-a-pr-head.md)). Testcase and testtools revisions come from `plan/checkout` and must agree with the Engine on the merge and the pinned base. Runs whose `split.meta` still has `tc_sha` must test the selected commit itself, and every shard's `tc.read` must match the plan.
 3. For PR `collect`, `verify_pr_head` re-queries GitHub after suite collection to confirm the PR head did not move during collection. For `collect-commit` and `collect-base`, `CommitSelection::verify_runs` verifies that pinned `run_attempt` and `status` did not change mid-run.
 
 ### Multi-source shard reconciliation and suite isolation
@@ -112,9 +113,9 @@ Under [ADR-0014](docs/adr/0014-isolate-acquisition-failures-by-suite.md), `Acqui
 
 ### Recursive `/run rerun` lineage and opt-in `test_sql_by_cci`
 
-When `plan/split.meta` declares `rerun_since`, `rerun_source_run` parses `RERUN_FROM` from `raw/github/collect.log` ([ADR-0013](docs/adr/0013-preserve-rerun-executions-and-validated-source-links.md)). `collect_rerun_source` enforces a cycle check and max lineage depth of `32`, verifies via `check_rerun_source_run` that the source run was `completed` with `updated_at <= child.created_at` (bounding its attempt), recursively collects/validates the source run, and checks `check_rerun_plan` (`engine_sha == commit` and `rerun_since == source.tc_sha`).
+When `plan/split.meta` declares `rerun_since`, `rerun_source_run` parses `RERUN_FROM` from `raw/github/collect.log` ([ADR-0013](docs/adr/0013-preserve-rerun-executions-and-validated-source-links.md)). `collect_rerun_source` enforces a cycle check and max lineage depth of `32`, verifies via `check_rerun_source_run` that the source run was `completed` with `updated_at <= child.created_at` (bounding its attempt), recursively collects/validates the source run, and checks `check_rerun_plan` (the same tested Engine as the source, and `rerun_since` equal to the testcase revision the source tested).
 
-- Non-empty reruns (`plan.total > 0`) emit `suite-summary-v3` with `rerun.mode = "partial"` and only the rerun counts.
+- Non-empty reruns (`plan.total > 0`) emit `suite-summary-v3` or `v4` with `rerun.mode = "partial"` and only the rerun counts.
 - Zero-case reruns (`plan.total == 0`) require all `rerun_unrun/short/gone/failed/changed` flags to be `0`, carry forward the source `ci_state` and `verdict` with zero executed counts (`rerun.mode = "carried_forward"`), or fail as `Unavailable` if source cases changed or disappeared.
 - `test_sql_by_cci` is opt-in (`Suite::DEFAULT` omits it) because `develop` commits carry no `test_sql_by_cci` check, so including it by default would make every `collect-base` run incomplete.
 
@@ -149,10 +150,10 @@ When `--include-binaries` is false (default), `collect_selected` runs requested 
 ```
 
 - **Crash-safe writes (`src/storage.rs`)**: Every JSON and raw file is written to a `NamedTempFile` in the destination directory, flushed and `sync_all`'d, persisted via `persist` (`write_json_atomic` for `manifest.json`) or `persist_noclobber` (`write_bytes_immutable` for raw/summary/failure files, accepting byte-identical replays and rejecting mismatches as `Integrity`), followed by `sync_parent`.
-- **Raw receipts (`.cubrid-ci-receipts/`)**: `fetch_text` writes a `TextEvidenceReceipt` JSON named `<sha256(file_name)>.json` in the sibling `.cubrid-ci-receipts/` directory. Subsequent warm hits verify size and SHA-256 against the receipt (`read_verified_text`).
+- **Raw receipts (`.cubrid-ci-receipts/`)**: `fetch_bytes` writes a `TextEvidenceReceipt` JSON named `<sha256(file_name)>.json` in the sibling `.cubrid-ci-receipts/` directory. Subsequent warm hits verify size and SHA-256 against the receipt (`read_verified`).
 - **Publication seam**: `publish_summary` validates `SuiteSummary` against the embedded JSON Schema, walks `raw/` to write `raw/index.json` binding `summary_sha256` and every raw file's byte length and SHA-256, optionally writes `binary-inventory.json`, and finally publishes immutable `summary.json`. Warm reuse never trusts `summary.json` unless `raw/index.json` exists and matches its SHA-256.
 - **Append-only observations**: `CollectionObservation::begin` writes `request.json` before network acquisition (`v1` for PR `collect`, `v2` for `collect-commit` / `collect-base`). On completion or error, `finish` / `finish_error` writes `result.json`. A directory containing `request.json` without `result.json` identifies an interrupted collection.
-- **Schemas (`schema/`)**: JSON Schema draft 2020-12 contracts cover `command-result-{v2,v3}`, `manifest-{v1,v2,v3}`, `collection-observation-{request,result}-{v1,v2}`, `suite-summary-{v1,v2,v3}`, `raw-evidence-index-v2`, `failure-v2`, `binary-inventory-v2`, and `verification-v1` (`v1` command/manifest remain read-compatible for legacy CircleCI bundles).
+- **Schemas (`schema/`)**: JSON Schema draft 2020-12 contracts cover `command-result-{v2,v3}`, `manifest-{v1,v2,v3}`, `collection-observation-{request,result}-{v1,v2}`, `suite-summary-{v1,v2,v3,v4}`, `raw-evidence-index-v2`, `failure-v2`, `binary-inventory-v2`, and `verification-v1` (`v1` command/manifest remain read-compatible for legacy CircleCI bundles).
 
 ## 6. Offline verification model
 
@@ -161,7 +162,7 @@ When `--include-binaries` is false (default), `collect_selected` runs requested 
 1. **Observation selection**: Matches the unique `observations/<id>/result.json` whose `command` equals the saved `result.json`, or when `result.json` is empty or an error, uses `--pr`, `--pr-head`, and `--since` to select the unique matching `request.json`. Ambiguous matches (`> 1`) or absent matches fail with `Unavailable` (`exit 3`).
 2. **Symlink-safe reads**: `retained_path` walks every relative path component with `fs::symlink_metadata`, rejecting `..`, absolute paths, and any symlinked component even if the target bytes match.
 3. **Manifest agreement vs supersession**: If a newer collection overwrote root `manifest.json`, `manifest_agrees` accepts it when `/schema_version`, `/repository`, `/pr/number`, `/pr/url`, `/commit`, `/output_dir`, `/errors`, and per-suite `state` values match; otherwise `verify` reports the observation as superseded (`Unavailable`, `exit 3`).
-4. **Suite, failure, and forward-compatible checks**: `verify_retained_suite` validates `raw/index.json`, every raw file digest, `summary.json` digest and schema, count invariants, `binary-inventory.json`, and recursive rerun lineage offline. Each failure's `message.txt` must match its indexed JUnit message byte for byte, while `is_safe_stable_id` and `is_retained_excerpt` (`src/diff.rs`) verify safe directory naming and ordered line-excerpt matching for `diff.txt` without re-running `extract_diff` or `stable_test_id`, preserving compatibility across future extractor updates.
+4. **Suite, failure, and forward-compatible checks**: `verify_retained_suite` validates `raw/index.json`, every raw file digest, `summary.json` digest and schema, the tested revisions of v4 summaries, count invariants, `binary-inventory.json`, and recursive rerun lineage offline. Each failure's `message.txt` must match its indexed JUnit message byte for byte, while `is_safe_stable_id` and `is_retained_excerpt` (`src/diff.rs`) verify safe directory naming and ordered line-excerpt matching for `diff.txt` without re-running `extract_diff` or `stable_test_id`, preserving compatibility across future extractor updates.
 5. **Budget and baseline states**: `check_binary_budget` verifies `configured_bytes == consumed_bytes + remaining_bytes` and sums per-artifact `consumed_bytes`. For `collect-base` bundles, `--pr` and `--pr-head` are required to classify `baseline` as `validated_exact`, `partial_exact`, `unavailable`, or `invalid`.
 
 ## 7. Exit-code precedence, reproducible builds, and ADRs
@@ -203,3 +204,4 @@ Both `CollectResult::exit_code` (`src/gha_collect.rs`) and `VerificationReport::
 | [0013](docs/adr/0013-preserve-rerun-executions-and-validated-source-links.md) | Preserve rerun executions and validated source links |
 | [0014](docs/adr/0014-isolate-acquisition-failures-by-suite.md) | Isolate acquisition failures by suite |
 | [0015](docs/adr/0015-verify-retained-evidence-offline.md) | Verify retained evidence offline |
+| [0016](docs/adr/0016-prove-the-tested-merge-of-a-pr-head.md) | Prove the tested merge of a PR head |

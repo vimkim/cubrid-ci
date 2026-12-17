@@ -47,6 +47,7 @@
 | `src/diff.rs` | `stable_test_id`, `is_safe_stable_id`, `extract_diff`, `is_retained_excerpt`, `node_index` | 결정적 실패 ID 생성, diff 추출, 하위 호환 발췌 검증 |
 | `src/storage.rs` | `write_json_atomic`, `write_json_immutable`, `write_string_if_absent` | `NamedTempFile` + `sync_all` + 원자적 `persist` / `persist_noclobber` + 상위 디렉터리 `fsync` |
 | `src/observation.rs` | `CollectionObservation`, `AcquisitionLedger`, `AcquisitionStage` | 추가 전용 `request.json` / `result.json` 기록, 샤드 상태 추적, 스위트 단위 중단 플래그 관리 |
+| `src/tested.rs` | `TestedRevisions`, `EngineMerge`, `Checkout` | `plan/checkout`을 해석하고 선택한 커밋과 테스트한 Engine의 연결을 증명 |
 | `src/verify.rs` | `run`, `VerificationReport`, `Assessment`, `BaselineState`, `IssueKind` | 네트워크와 디스크 쓰기 없이 관측, 매니페스트, 요약, 재실행, 핀을 감사 |
 
 ## 3. 외부 경계와 방어적 I/O
@@ -68,7 +69,7 @@
 
 - `CUBRID_CI_ARTIFACT_BASE`나 `--artifact-base`가 없으면 `load_run_context`가 `collect` 작업 로그에서 `ARTIFACT_URL_BASE`를 파싱한다([ADR-0007](docs/adr/0007-discover-the-evidence-server-from-the-run-log.md)). `validate_artifact_base`는 자격 증명, 쿼리, 프래그먼트, 비-HTTP(S) 스킴을 차단한다.
 - `reqwest::Client`는 리다이렉트를 비활성화(`Policy::none()`)한다. 모든 텍스트·JUnit·바이너리 요청은 공유 `Arc<Semaphore>`(기본 `40`개, `docs/benchmarks/collection-fetch-concurrency-2026-09-23.md` 기준) 아래에서 실행된다.
-- `fetch_text`는 스트리밍 중 바이트 상한(`MAX_INDEX_BYTES = 1 MiB`, `MAX_TEXT_BYTES = 16 MiB`, `MAX_JUNIT_BYTES = 32 MiB`)을 검사한다. HTTP `404`는 `AppError::Unavailable`, `410`은 `AppError::Expired`로 분류하며 `directory_entries`는 디렉터리 항목을 `10_000`개로 제한하고 `/`, `\`, `%`, `?`, `#` 문자를 거부한다.
+- `fetch_bytes`는 스트리밍 중 바이트 상한(`MAX_INDEX_BYTES = 1 MiB`, `MAX_TEXT_BYTES = 16 MiB`, `MAX_JUNIT_BYTES = 32 MiB`)을 검사한다. HTTP `404`는 `AppError::Unavailable`, `410`은 `AppError::Expired`로 분류하며 `directory_entries`는 디렉터리 항목을 `10_000`개로 제한하고 `/`, `\`, `%`, `?`, `#` 문자를 거부한다.
 
 ### 베어 Git 캐시(`collect-base`)
 
@@ -88,8 +89,8 @@
 
 `CUBRID/cubrid`에서 `/run rerun` 같은 `issue_comment` 트리거 워크플로우는 테스트 대상 PR 커밋이 아니라 기본 브랜치 워크플로우 리비전의 `head_sha`로 기록된다([ADR-0006](docs/adr/0006-prove-evidence-identity-from-consumer-visible-records.md), [ADR-0012](docs/adr/0012-collect-historical-commits-with-shared-validation.md)). 따라서 `cubrid-ci`는 소비자가 볼 수 있는 샤드 출처 기록에서 커밋 정체성을 증명한다.
 
-1. 모든 샤드의 `build.read`는 선택한 40자리 커밋과 일치하는 `sha` 및 비어 있지 않은 `run_attempt`를 가져야 하며, 한 스위트 안의 모든 샤드는 동일한 `BuildProvenance`(`sha`, `mode`, `ns`, `run_id`, `run_attempt`)를 가리켜야 한다(이전 빌드 실행 재사용 허용).
-2. 모든 샤드의 `tc.read`는 `plan/split.meta`의 `tc_sha`, `tc_branch`와 일치해야 하며 샤드 간에도 동일해야 한다.
+1. 모든 샤드의 `build.read`는 테스트한 Engine과 일치하는 `sha` 및 비어 있지 않은 `run_attempt`를 가져야 하며, 한 스위트 안의 모든 샤드는 동일한 `BuildProvenance`(`sha`, `mode`, `ns`, `run_id`, `run_attempt`)를 가리켜야 한다(이전 빌드 실행 재사용 허용).
+2. 테스트한 Engine은 `split.meta`의 `sha`이다. `TestedRevisions::establish`(`src/tested.rs`)는 이 값이 선택한 커밋이거나, `merge/cubrid.bundle` 안의 커밋 객체 해시가 이 SHA와 같고 첫 번째 부모가 선택한 커밋인 머지 커밋일 것을 요구한다([ADR-0016](docs/adr/0016-prove-the-tested-merge-of-a-pr-head.md)). 테스트케이스와 testtools 리비전은 `plan/checkout`에서 읽으며, 머지 여부와 pin이 Engine과 맞아야 한다. `split.meta`에 `tc_sha`가 남아 있는 실행은 선택한 커밋 자체를 테스트했어야 하고, 모든 샤드의 `tc.read`가 계획과 일치해야 한다.
 3. PR `collect`는 스위트 수집 후 `verify_pr_head`로 PR 헤드가 수집 도중 바뀌지 않았는지 재확인하고, `collect-commit` / `collect-base`는 `CommitSelection::verify_runs`로 고정된 `run_attempt`와 `status`의 변동을 차단한다.
 
 ### 다중 출처 샤드 교차 검증과 스위트 격리
@@ -112,9 +113,9 @@
 
 ### 재귀 `/run rerun` 계보와 선택적 `test_sql_by_cci`
 
-`plan/split.meta`에 `rerun_since`가 있으면 `rerun_source_run`이 `raw/github/collect.log`에서 `RERUN_FROM`을 추출한다([ADR-0013](docs/adr/0013-preserve-rerun-executions-and-validated-source-links.md)). `collect_rerun_source`는 순환 참조와 최대 깊이 `32`를 제한하고, `check_rerun_source_run`으로 원본 실행이 `completed` 상태이며 `updated_at <= child.created_at`임을 확인해 시도를 고정한 뒤 재귀 수집·검증과 `check_rerun_plan`(`engine_sha == commit`, `rerun_since == source.tc_sha`)을 수행한다.
+`plan/split.meta`에 `rerun_since`가 있으면 `rerun_source_run`이 `raw/github/collect.log`에서 `RERUN_FROM`을 추출한다([ADR-0013](docs/adr/0013-preserve-rerun-executions-and-validated-source-links.md)). `collect_rerun_source`는 순환 참조와 최대 깊이 `32`를 제한하고, `check_rerun_source_run`으로 원본 실행이 `completed` 상태이며 `updated_at <= child.created_at`임을 확인해 시도를 고정한 뒤 재귀 수집·검증과 `check_rerun_plan`(원본과 같은 테스트 Engine, 원본이 테스트한 테스트케이스 리비전과 같은 `rerun_since`)을 수행한다.
 
-- 선택 케이스가 있는 재실행(`plan.total > 0`)은 `rerun.mode = "partial"`인 `suite-summary-v3`에 실제 재실행 카운트만 기록한다.
+- 선택 케이스가 있는 재실행(`plan.total > 0`)은 `rerun.mode = "partial"`인 `suite-summary-v3` 또는 `v4`에 실제 재실행 카운트만 기록한다.
 - 선택 케이스가 0건인 재실행(`plan.total == 0`)은 `rerun_unrun/short/gone/failed/changed`가 모두 `0`일 때 원본 `ci_state`와 `verdict`를 실행 카운트 0으로 이월(`rerun.mode = "carried_forward"`)하며, 원본 케이스가 변경·삭제된 경우 `Unavailable`로 실패한다.
 - `test_sql_by_cci`는 `develop` 커밋에 상태가 없어 기본 포함 시 모든 `collect-base`가 미완료가 되므로 `Suite::DEFAULT`에서 제외된 선택(`opt-in`) 스위트다.
 
@@ -149,10 +150,10 @@
 ```
 
 - **크래시 안전 쓰기(`src/storage.rs`)**: 모든 JSON과 원시 파일은 대상 디렉터리 내 `NamedTempFile`에 기록한 뒤 `sync_all`을 호출하고, `persist`(`manifest.json`용 `write_json_atomic`) 또는 `persist_noclobber`(원시·요약·실패 파일용 `write_bytes_immutable`, 바이트가 같으면 멱등 허용, 다르면 `Integrity` 오류)로 확정하고 상위 디렉터리까지 `sync_parent`한다.
-- **원시 파일 영수증(`.cubrid-ci-receipts/`)**: `fetch_text`는 인접한 `.cubrid-ci-receipts/<sha256(file_name)>.json`에 `TextEvidenceReceipt`를 남기며, 재사용 시 `read_verified_text`가 크기와 SHA-256을 대조한다.
+- **원시 파일 영수증(`.cubrid-ci-receipts/`)**: `fetch_bytes`는 인접한 `.cubrid-ci-receipts/<sha256(file_name)>.json`에 `TextEvidenceReceipt`를 남기며, 재사용 시 `read_verified`가 크기와 SHA-256을 대조한다.
 - **발행 경계(publication seam)**: `publish_summary`는 내장 JSON 스키마로 `SuiteSummary`를 검증한 뒤 `raw/` 전체를 순회해 `summary_sha256`과 모든 원시 파일의 크기·SHA-256을 담은 `raw/index.json`을 먼저 쓰고, 필요 시 `binary-inventory.json`을 쓴 다음 불변 `summary.json`을 기록한다. 따뜻한(warm) 캐시 재사용 시에도 `raw/index.json` 다이제스트가 일치하지 않으면 `summary.json`을 신뢰하지 않는다.
 - **추가 전용 관측**: `CollectionObservation::begin`은 네트워크 수집 전에 `request.json`(PR `collect`는 `v1`, `collect-commit`/`collect-base`는 `v2`)을 쓰고 종료 시 `result.json`을 쓴다. `result.json`이 없는 관측 디렉터리는 중단된 로컬 수집을 뜻한다.
-- **스키마(`schema/`)**: JSON Schema draft 2020-12 계약이 `command-result-{v2,v3}`, `manifest-{v1,v2,v3}`, `collection-observation-{request,result}-{v1,v2}`, `suite-summary-{v1,v2,v3}`, `raw-evidence-index-v2`, `failure-v2`, `binary-inventory-v2`, `verification-v1`을 정의한다(`v1` 명령·매니페스트는 과거 CircleCI 번들 식별용).
+- **스키마(`schema/`)**: JSON Schema draft 2020-12 계약이 `command-result-{v2,v3}`, `manifest-{v1,v2,v3}`, `collection-observation-{request,result}-{v1,v2}`, `suite-summary-{v1,v2,v3,v4}`, `raw-evidence-index-v2`, `failure-v2`, `binary-inventory-v2`, `verification-v1`을 정의한다(`v1` 명령·매니페스트는 과거 CircleCI 번들 식별용).
 
 ## 6. 오프라인 검증 모델
 
@@ -203,3 +204,4 @@
 | [0013](docs/adr/0013-preserve-rerun-executions-and-validated-source-links.md) | 재실행 결과와 검증된 원본 링크를 보존한다 |
 | [0014](docs/adr/0014-isolate-acquisition-failures-by-suite.md) | 수집 실패 격리를 스위트 단위로 적용한다 |
 | [0015](docs/adr/0015-verify-retained-evidence-offline.md) | 보관된 증거를 오프라인으로 검증한다 |
+| [0016](docs/adr/0016-prove-the-tested-merge-of-a-pr-head.md) | PR head의 테스트 머지를 증명한다 |

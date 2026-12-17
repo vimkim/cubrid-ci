@@ -147,14 +147,15 @@ cubrid-ci verify empty.json --pr 7990 --pr-head <40-hex-sha> --since 2026-11-03T
     ├── manifest.json                                  # v2 (PR) or v3 (commit/baseline)
     ├── observations/<observation-id>/{request,result}.json
     └── providers/github-actions/runs/<run-id>/attempts/<attempt>/<suite>/
-        ├── summary.json                               # v2 (normal) or v3 (rerun)
+        ├── summary.json                               # v4; v2/v3 (rerun) for runs without plan/checkout
         ├── binary-inventory.json                      # when --include-binaries is set
         ├── raw/                                       # index.json + raw GitHub & server files
         ├── failures/<stable-id>/{metadata.json,message.txt,diff.txt}
         └── binaries/<shard>/
 ```
 
-- **재실행 계보(`v3`).** `/run rerun` 실행은 `collect` 작업 로그에서 `RERUN_FROM`을 읽어 최대 깊이 32까지 원본 요약을 재귀 검증하고 `partial` 또는 선택 케이스가 0건인 `carried_forward` 판정을 `suite-summary-v3`에 기록한다.
+- **재실행 계보.** `/run rerun` 실행은 `collect` 작업 로그에서 `RERUN_FROM`을 읽어 최대 깊이 32까지 원본 요약을 재귀 검증하고 `partial` 또는 선택 케이스가 0건인 `carried_forward` 판정을 `suite-summary-v3` 또는 `v4`에 기록한다.
+- **PR 머지(`v4`).** PR 실행은 PR head와 base 브랜치 끝을 임시로 머지한 커밋을 테스트한다. `cubrid-ci`는 보관한 `merge/cubrid.bundle`로 테스트한 커밋의 첫 번째 부모가 선택한 head임을 증명하고, head, 머지, base, 테스트케이스 리비전을 `tested`에 따로 기록한다.
 - **베이스라인(`collect-base`).** 전용 베어 Git 캐시에서 `git merge-base --all`을 실행해 작업 브랜치를 건드리지 않는다. 머지 베이스가 0개이거나 2개 이상이면 미해결(`exit 3`)로 실패하며 결정 영수증을 보존한다.
 - **이전 시도(`--attempt`).** `--run-id`가 필수다. 원격 증거 서버 URL은 시도 번호로 구분되지 않으므로 이전 시도는 이미 로컬에 검증 저장된 `summary.json`만 재사용한다.
 
@@ -171,7 +172,7 @@ cubrid-ci verify empty.json --pr 7990 --pr-head <40-hex-sha> --since 2026-11-03T
 
 ## 개발과 라이선스
 
-상세 설계 문서는 [ARCHITECTURE.ko.md](./ARCHITECTURE.ko.md)([English](./ARCHITECTURE.md))와 [`docs/`](./docs/)에 있다. `docs/`에는 아키텍처 결정 기록(`docs/adr/0001`~`0015`)과 동시성 벤치마크(`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`)가 있다.
+상세 설계 문서는 [ARCHITECTURE.ko.md](./ARCHITECTURE.ko.md)([English](./ARCHITECTURE.md))와 [`docs/`](./docs/)에 있다. `docs/`에는 아키텍처 결정 기록(`docs/adr/0001`~`0016`)과 동시성 벤치마크(`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`)가 있다.
 
 ```sh
 just verify                          # cargo fmt --check, check, cargo test --all-targets, clippy -D warnings

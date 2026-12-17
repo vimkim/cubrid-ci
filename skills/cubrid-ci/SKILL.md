@@ -57,7 +57,11 @@ cubrid-ci verify result.json --pr 7990 --pr-head <40-hex-sha> --json
 
 Pass `--json` whenever machine-readable output is needed. Progress renders only on interactive `stderr`, keeping `stdout` clean for `--json`.
 
-## 4. Interpret exit codes
+## 4. Read the tested revisions
+
+A PR run tests a temporary merge of the PR head with its base tip. `commit` is the selected head. `suites.<suite>.tested.engine.sha` is the commit that was built, and `tested.engine.merge` names its `head` and `base`. Cite the base and the testcase revision (`tested.testcases.sha`) with a result: a failure can come from either. Without `merge`, the suite tested the selected commit itself. Evidence from runs before this layout has no `tested`.
+
+## 5. Interpret exit codes
 
 A fully collected red CI suite exits `0`: **CI outcome is data** in `stdout`/JSON, while exit codes report collection completeness and evidence integrity:
 

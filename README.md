@@ -147,14 +147,15 @@ Evidence defaults to `~/.local/share/cubrid-ci-data` (overridden by `--data-dir`
     ├── manifest.json                                  # v2 (PR) or v3 (commit/baseline)
     ├── observations/<observation-id>/{request,result}.json
     └── providers/github-actions/runs/<run-id>/attempts/<attempt>/<suite>/
-        ├── summary.json                               # v2 (normal) or v3 (rerun)
+        ├── summary.json                               # v4; v2/v3 (rerun) for runs without plan/checkout
         ├── binary-inventory.json                      # when --include-binaries is set
         ├── raw/                                       # index.json + raw GitHub & server files
         ├── failures/<stable-id>/{metadata.json,message.txt,diff.txt}
         └── binaries/<shard>/
 ```
 
-- **Rerun lineage (`v3`).** `/run rerun` executions read `RERUN_FROM` from the `collect` job log, recursively validate the source summary up to depth 32, and record `partial` or zero-case `carried_forward` verdicts in `suite-summary-v3`.
+- **Rerun lineage.** `/run rerun` executions read `RERUN_FROM` from the `collect` job log, recursively validate the source summary up to depth 32, and record `partial` or zero-case `carried_forward` verdicts in `suite-summary-v3` or `v4`.
+- **PR merges (`v4`).** A PR run tests a temporary merge of the PR head with its base tip. `cubrid-ci` proves from the retained `merge/cubrid.bundle` that the tested commit's first parent is the selected head, and reports the head, merge, base, and testcase revisions separately (`tested`).
 - **Baselines (`collect-base`).** `collect-base` resolves `git merge-base --all` inside the dedicated bare cache without mutating working branches. Zero or multiple bases fail as unresolved (`exit 3`), and `collect-base` keeps the resolution receipt.
 - **Explicit `--attempt`.** `--attempt` requires `--run-id` and reuses an already validated local `summary.json` for older attempts because remote evidence-server paths are not attempt-addressable.
 
@@ -171,7 +172,7 @@ Evidence defaults to `~/.local/share/cubrid-ci-data` (overridden by `--data-dir`
 
 ## Development and license
 
-Detailed design documentation lives in [ARCHITECTURE.md](./ARCHITECTURE.md) ([한국어](./ARCHITECTURE.ko.md)) and [`docs/`](./docs/), including Architecture Decision Records (`docs/adr/0001` through `0015`) and the fetch-concurrency benchmark (`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`).
+Detailed design documentation lives in [ARCHITECTURE.md](./ARCHITECTURE.md) ([한국어](./ARCHITECTURE.ko.md)) and [`docs/`](./docs/), including Architecture Decision Records (`docs/adr/0001` through `0016`) and the fetch-concurrency benchmark (`docs/benchmarks/collection-fetch-concurrency-2026-09-23.md`).
 
 ```sh
 just verify                          # cargo fmt --check, check, cargo test --all-targets, clippy -D warnings
