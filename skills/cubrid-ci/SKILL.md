@@ -19,7 +19,7 @@ command -v cubrid-ci
 cubrid-ci doctor --json
 ```
 
-If `cubrid-ci` is missing, install it from the local checkout (`just install` / `just sync` in `~/gh/cubrid-ci`) or `cargo install --path . --locked`.
+If `cubrid-ci` is missing, install it from the local checkout (`just install` / `just sync` in `~/gh/cubrid-ci`), which also links it into `~/.local/bin`. If `~/.cargo/bin/cubrid-ci` exists but is not on `PATH`, run `./scripts/link-binary.sh` there.
 
 ## 2. Select a subcommand
 

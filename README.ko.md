@@ -177,7 +177,7 @@ cubrid-ci verify empty.json --pr 7990 --pr-head <40-hex-sha> --since 2026-11-03T
 ```sh
 just verify                          # cargo fmt --check, check, cargo test --all-targets, clippy -D warnings
 just readme-diagrams                 # regenerate Archify light/dark SVGs via scripts/build-readme-diagrams.sh
-just install                         # cargo install --path . --locked + install bundled skills
+just install                         # cargo install --path . --locked, link into ~/.local/bin, install bundled skills
 just release                         # reproducible release build with pinned rustc 1.89.0
 just verify-release-reproducible     # build twice in independent clones and compare hashes
 ```

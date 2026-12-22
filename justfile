@@ -7,9 +7,10 @@ default:
 
 alias sync := install
 
-# Install cubrid-ci and bundled skills from this checkout.
+# Install cubrid-ci (linked into ~/.local/bin) and bundled skills from this checkout.
 install:
     cargo install --path . --locked
+    ./scripts/link-binary.sh
     ./scripts/install-skills.sh
 
 # Install bundled skills (copy to ~/.agents/skills and link for Claude, Codex, and Antigravity).
