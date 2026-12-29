@@ -6,34 +6,34 @@
 
   <rect x="44" y="48" width="4" height="224" rx="2" fill="#2dd4bf"/>
 
-  <text x="68" y="70" fill="#2dd4bf" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600" letter-spacing="0.8">EXACT-COMMIT CI EVIDENCE</text>
-  <text x="68" y="130" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="52" font-weight="700" letter-spacing="-1">cubrid-ci</text>
-  <text x="68" y="176" fill="#c9d1d9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21">Exact-commit GitHub Actions evidence</text>
-  <text x="68" y="206" fill="#c9d1d9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21">collection and offline verification</text>
-  <text x="68" y="258" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace" font-size="18">test_medium · test_sql · test_shell</text>
+  <text x="68" y="70" fill="#2dd4bf" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Segoe UI', 'Noto Sans', 'Liberation Sans', 'Malgun Gothic', sans-serif" font-size="18" font-weight="600" letter-spacing="0.8">EXACT-COMMIT CI EVIDENCE</text>
+  <text x="68" y="130" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Segoe UI', 'Noto Sans', 'Liberation Sans', 'Malgun Gothic', sans-serif" font-size="52" font-weight="700" letter-spacing="-1">cubrid-ci</text>
+  <text x="68" y="176" fill="#c9d1d9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Segoe UI', 'Noto Sans', 'Liberation Sans', 'Malgun Gothic', sans-serif" font-size="21">Exact-commit GitHub Actions evidence</text>
+  <text x="68" y="206" fill="#c9d1d9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Segoe UI', 'Noto Sans', 'Liberation Sans', 'Malgun Gothic', sans-serif" font-size="21">collection and offline verification</text>
+  <text x="68" y="258" fill="#8b949e" font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', SFMono-Regular, Menlo, 'Liberation Mono', 'DejaVu Sans Mono', 'Malgun Gothic', monospace" font-size="18">test_medium · test_sql · test_shell</text>
 
   <rect x="584" y="36" width="572" height="248" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1"/>
 
   <rect x="604" y="52" width="532" height="52" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
   <rect x="616" y="64" width="4" height="28" rx="2" fill="#2dd4bf"/>
-  <text x="632" y="84" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace" font-size="19" font-weight="600">cubrid-ci collect</text>
-  <text x="1120" y="84" text-anchor="end" fill="#2dd4bf" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace" font-size="18" font-weight="600">SHA-1 pinned</text>
+  <text x="632" y="84" fill="#f0f6fc" font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', SFMono-Regular, Menlo, 'Liberation Mono', 'DejaVu Sans Mono', 'Malgun Gothic', monospace" font-size="19" font-weight="600">cubrid-ci collect</text>
+  <text x="1120" y="84" text-anchor="end" fill="#2dd4bf" font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', SFMono-Regular, Menlo, 'Liberation Mono', 'DejaVu Sans Mono', 'Malgun Gothic', monospace" font-size="18" font-weight="600">SHA-1 pinned</text>
 
   <line x1="870" y1="104" x2="870" y2="117" stroke="#2dd4bf" stroke-width="2"/>
   <polygon points="870,124 865,115 875,115" fill="#2dd4bf"/>
 
   <rect x="604" y="124" width="532" height="52" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
   <rect x="616" y="136" width="4" height="28" rx="2" fill="#2dd4bf"/>
-  <text x="632" y="156" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace" font-size="18">summary.json + raw/index.json</text>
-  <text x="1120" y="156" text-anchor="end" fill="#2dd4bf" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace" font-size="18" font-weight="600">SHA-256</text>
+  <text x="632" y="156" fill="#c9d1d9" font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', SFMono-Regular, Menlo, 'Liberation Mono', 'DejaVu Sans Mono', 'Malgun Gothic', monospace" font-size="18">summary.json + raw/index.json</text>
+  <text x="1120" y="156" text-anchor="end" fill="#2dd4bf" font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', SFMono-Regular, Menlo, 'Liberation Mono', 'DejaVu Sans Mono', 'Malgun Gothic', monospace" font-size="18" font-weight="600">SHA-256</text>
 
   <line x1="870" y1="176" x2="870" y2="189" stroke="#2dd4bf" stroke-width="2"/>
   <polygon points="870,196 865,187 875,187" fill="#2dd4bf"/>
 
   <rect x="604" y="196" width="532" height="72" rx="6" fill="#0d1117" stroke="#2dd4bf" stroke-width="1"/>
   <rect x="616" y="208" width="4" height="48" rx="2" fill="#2dd4bf"/>
-  <text x="632" y="226" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace" font-size="19" font-weight="600">cubrid-ci verify</text>
-  <text x="1120" y="226" text-anchor="end" fill="#2dd4bf" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="700">OFFLINE</text>
-  <text x="632" y="254" fill="#2dd4bf" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace" font-size="18">exit 0: outcome data</text>
-  <text x="1120" y="254" text-anchor="end" fill="#f85149" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace" font-size="18">exit 2..6: trust</text>
+  <text x="632" y="226" fill="#f0f6fc" font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', SFMono-Regular, Menlo, 'Liberation Mono', 'DejaVu Sans Mono', 'Malgun Gothic', monospace" font-size="19" font-weight="600">cubrid-ci verify</text>
+  <text x="1120" y="226" text-anchor="end" fill="#2dd4bf" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Segoe UI', 'Noto Sans', 'Liberation Sans', 'Malgun Gothic', sans-serif" font-size="18" font-weight="700">OFFLINE</text>
+  <text x="632" y="254" fill="#2dd4bf" font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', SFMono-Regular, Menlo, 'Liberation Mono', 'DejaVu Sans Mono', 'Malgun Gothic', monospace" font-size="18">exit 0: outcome data</text>
+  <text x="1120" y="254" text-anchor="end" fill="#f85149" font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', SFMono-Regular, Menlo, 'Liberation Mono', 'DejaVu Sans Mono', 'Malgun Gothic', monospace" font-size="18">exit 2..6: trust</text>
 </svg>
