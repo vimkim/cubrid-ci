@@ -1427,9 +1427,24 @@ async fn mount_sql_evidence(server: &MockServer, build_sha: &str) {
 }
 
 fn write_command(directory: &Path, name: &str, behavior: &str) {
+    // Write via an external process so no writable fd on the script exists in this
+    // multi-threaded test runner when another thread forks (preventing ETXTBSY).
     let path = directory.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{behavior}\n")).unwrap();
-    let mut permissions = fs::metadata(&path).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions).unwrap();
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "cat > \"$1\" && chmod 755 \"$1\"",
+            "_",
+            &path.to_string_lossy(),
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(
+        child.stdin.as_mut().unwrap(),
+        format!("#!/bin/sh\n{behavior}\n").as_bytes(),
+    )
+    .unwrap();
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
 }

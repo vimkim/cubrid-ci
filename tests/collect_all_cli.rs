@@ -1,7 +1,6 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -647,6 +646,98 @@ async fn shell_collection_accepts_junit_larger_than_generic_text_evidence() {
     assert_eq!(result["suites"]["test_shell"]["state"], "completed");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn multi_suite_run_retains_distinct_per_suite_collect_logs() {
+    let server = MockServer::start().await;
+    mount_medium(&server).await;
+    mount_shell_for_run(&server, 200).await;
+    let commands = tempfile::tempdir().unwrap();
+    let mut snapshot = status_snapshot();
+    snapshot["checks"][2] = status("test_shell", "FAILURE", 200);
+    write_command(
+        commands.path(),
+        "cubrid-pr-status",
+        &format!(
+            "/bin/cat <<'JSON'\n{}\nJSON",
+            serde_json::to_string(&snapshot).unwrap()
+        ),
+    );
+    write_command(
+        commands.path(),
+        "gh",
+        &format!(
+            r#"printf '%s\n' "$*" >> '{}'
+case "$*" in
+  *pulls/7990*) printf '%s\n' '{{"number":7990,"head":{{"sha":"{SHA}"}}}}' ;;
+  *actions/runs/200/jobs*) printf '%s\n' '{{"jobs":[{{"id":921,"name":"medium / collect","run_attempt":1}},{{"id":922,"name":"shell / collect","run_attempt":1}}]}}' ;;
+  *actions/jobs/921/logs*) printf '%s\n' 'ARTIFACT_URL_BASE: {}' 'SUITE_MARKER=MEDIUM_921' ;;
+  *actions/jobs/922/logs*) printf '%s\n' 'ARTIFACT_URL_BASE: {}' 'SUITE_MARKER=SHELL_922' ;;
+  *actions/runs/200*) printf '%s\n' '{{"id":200,"run_attempt":1}}' ;;
+  *) exit 64 ;;
+esac"#,
+            commands.path().join("gh-calls").display(),
+            server.uri(),
+            server.uri(),
+        ),
+    );
+    let data = tempfile::tempdir().unwrap();
+
+    let output = command(commands.path(), data.path())
+        .args(["--suite", "test_medium", "--suite", "test_shell", "--json"])
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let commit_dir = data
+        .path()
+        .join("github-actions/CUBRID-cubrid/pr-7990")
+        .join(SHA);
+    let medium_log =
+        fs::read_to_string(commit_dir.join(
+            "providers/github-actions/runs/200/attempts/1/test_medium/raw/github/collect.log",
+        ))
+        .unwrap();
+    let shell_log = fs::read_to_string(
+        commit_dir
+            .join("providers/github-actions/runs/200/attempts/1/test_shell/raw/github/collect.log"),
+    )
+    .unwrap();
+    assert!(
+        medium_log.contains("SUITE_MARKER=MEDIUM_921"),
+        "{medium_log}"
+    );
+    assert!(
+        !medium_log.contains("SUITE_MARKER=SHELL_922"),
+        "{medium_log}"
+    );
+    assert!(shell_log.contains("SUITE_MARKER=SHELL_922"), "{shell_log}");
+    assert!(
+        !shell_log.contains("SUITE_MARKER=MEDIUM_921"),
+        "{shell_log}"
+    );
+
+    let calls = fs::read_to_string(commands.path().join("gh-calls")).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|call| call.contains("actions/jobs/921/logs"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|call| call.contains("actions/jobs/922/logs"))
+            .count(),
+        1
+    );
+}
+
 fn command(commands: &Path, data: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cubrid-ci"));
     command
@@ -1040,11 +1131,26 @@ fn missing_config_path() -> PathBuf {
 }
 
 fn write_command(directory: &Path, name: &str, behavior: &str) {
+    // Write via an external process so no writable fd on the script exists in this
+    // multi-threaded test runner when another thread forks (preventing ETXTBSY).
     let path = directory.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{behavior}\n")).unwrap();
-    let mut permissions = fs::metadata(&path).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions).unwrap();
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "rm -f \"$1\" && cat > \"$1\" && chmod 755 \"$1\"",
+            "_",
+            &path.to_string_lossy(),
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(
+        child.stdin.as_mut().unwrap(),
+        format!("#!/bin/sh\n{behavior}\n").as_bytes(),
+    )
+    .unwrap();
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
 }
 
 fn validate_schema(schema: &str, instance: &[u8]) {
@@ -1289,5 +1395,17 @@ fn write_commit_commands(commands: &Path, server: &MockServer, state: &str, atte
         let run = json!({"id":id,"run_attempt":at,"status":state,"conclusion":"failure","event":"workflow_dispatch","head_sha":TC_SHA,"path":".github/workflows/gha-ci.yml","repository":{"full_name":"CUBRID/cubrid"},"updated_at":"2026-10-06T00:00:00Z"});
         script = script.replace(&old, &run.to_string());
     }
-    fs::write(path, script).unwrap();
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "rm -f \"$1\" && cat > \"$1\" && chmod 755 \"$1\"",
+            "_",
+            &path.to_string_lossy(),
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), script.as_bytes()).unwrap();
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
 }

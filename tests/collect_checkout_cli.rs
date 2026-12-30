@@ -2,7 +2,6 @@
 //! and test a temporary merge of a PR head with its base tip.
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -557,7 +556,24 @@ fn git(repository: &Path, args: &[&str]) -> String {
 }
 
 fn write_command(directory: &Path, name: &str, behavior: &str) {
+    // Write via an external process so no writable fd on the script exists in this
+    // multi-threaded test runner when another thread forks (preventing ETXTBSY).
     let path = directory.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{behavior}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "cat > \"$1\" && chmod 755 \"$1\"",
+            "_",
+            &path.to_string_lossy(),
+        ])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(
+        child.stdin.as_mut().unwrap(),
+        format!("#!/bin/sh\n{behavior}\n").as_bytes(),
+    )
+    .unwrap();
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
 }

@@ -1,8 +1,7 @@
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 fn git(cache: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -34,10 +33,8 @@ fn baseline_wrapper_records_feature_target_and_missing_ci_without_a_false_pass()
     let commands = root.path().join("bin");
     fs::create_dir(&commands).unwrap();
     let gh = commands.join("gh");
-    fs::write(
-        &gh,
-        format!(
-            r#"#!/bin/sh
+    let script = format!(
+        r#"#!/bin/sh
 case "$*" in
  *pulls/42*) printf '%s\n' '{pull}' ;;
  *commits/*/statuses*) printf '%s\n' '[[]]' ;;
@@ -46,10 +43,20 @@ case "$*" in
  *) exit 64 ;;
 esac
 "#
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    );
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "cat > \"$1\" && chmod 755 \"$1\"",
+            "_",
+            &gh.to_string_lossy(),
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), script.as_bytes()).unwrap();
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
     let output = Command::new(env!("CARGO_BIN_EXE_cubrid-ci"))
         .env("PATH", format!("{}:/usr/bin:/bin", commands.display()))
         .env("CUBRID_CI_CONFIG", root.path().join("missing.toml"))

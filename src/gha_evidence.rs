@@ -1394,21 +1394,27 @@ fn rerun_source_run(
     raw: &Path,
     suite: &str,
 ) -> Result<Option<u64>, AppError> {
-    let log = if let Some(log) = &context.collect_log {
-        String::from_utf8_lossy(log).into_owned()
+    let cached_log = collect_job_for_suite(&context.jobs, suite).and_then(|job| {
+        context
+            .collect_logs
+            .lock()
+            .ok()
+            .and_then(|logs| logs.get(&job.id).cloned())
+    });
+    let log = if let Some(log) = cached_log {
+        String::from_utf8_lossy(&log).into_owned()
     } else if plan.rerun_since.is_some() {
-        let job = context
-            .jobs
-            .iter()
-            .find(|job| suite_job_name(&job.name, suite) == "collect")
-            .ok_or_else(|| {
-                AppError::Unavailable("rerun source requires a collect-job log".to_owned())
-            })?;
+        let job = collect_job_for_suite(&context.jobs, suite).ok_or_else(|| {
+            AppError::Unavailable("rerun source requires a collect-job log".to_owned())
+        })?;
         let retained = raw.join("github/collect.log");
         if retained.exists() {
             read_bounded_text(&retained, MAX_GITHUB_LOG_BYTES)?
         } else {
             let output = gh_job_log(&format!("repos/CUBRID/cubrid/actions/jobs/{}/logs", job.id))?;
+            if let Ok(mut logs) = context.collect_logs.lock() {
+                logs.entry(job.id).or_insert_with(|| output.clone());
+            }
             let log = sanitize_log(&String::from_utf8_lossy(&output));
             write_string_immutable(&retained, &log)?;
             log
@@ -2044,7 +2050,8 @@ pub(crate) struct RunContext {
     base: Url,
     jobs: Vec<ActionJob>,
     job_pages: Vec<(String, Vec<u8>)>,
-    collect_log: Option<Vec<u8>>,
+    retain_collect_logs: bool,
+    collect_logs: Mutex<BTreeMap<u64, Vec<u8>>>,
     diagnostic_logs: DiagnosticLogs,
 }
 
@@ -2055,12 +2062,43 @@ struct LoadedJobs {
     pages: Vec<(String, Vec<u8>)>,
 }
 
+fn collect_job_for_suite<'a>(jobs: &'a [ActionJob], suite: &str) -> Option<&'a ActionJob> {
+    let prefixed = format!("{suite} / collect");
+    jobs.iter().find(|job| job.name == prefixed).or_else(|| {
+        jobs.iter()
+            .find(|job| suite_job_name(&job.name, suite) == "collect")
+    })
+}
+
+fn fetch_collect_job_log(
+    collect_job: &ActionJob,
+    provider_raw: &Path,
+) -> Result<Vec<u8>, AppError> {
+    let collect_job_id = collect_job.id;
+    let logs_endpoint = format!("repos/CUBRID/cubrid/actions/jobs/{collect_job_id}/logs");
+    match gh_job_log(&logs_endpoint) {
+        Ok(output) => Ok(output),
+        Err(error @ AppError::Input(_)) => Err(error),
+        Err(error) if job_is_abnormal(collect_job) => {
+            write_string_if_absent(
+                &provider_raw.join(format!("github/job-{collect_job_id}-log-error.txt")),
+                &error.to_string(),
+            )?;
+            Err(AppError::JobLevel(format!(
+                "collect job ended {} and its log is unavailable: {error}",
+                collect_job.conclusion.as_deref().unwrap_or("abnormally")
+            )))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn resolve_artifact_base(
     context: &RunContext,
     suite: &str,
     provider_raw: &Path,
 ) -> Result<EvidenceResolution, AppError> {
-    retain_run_context(context, provider_raw)?;
+    retain_run_context(context, suite, provider_raw)?;
     let diagnostic_jobs = context
         .jobs
         .iter()
@@ -2094,9 +2132,7 @@ fn load_run_context(
         .filter(|job| job_is_relevant_to_suite(job, suite))
         .cloned()
         .collect::<Vec<_>>();
-    let collect_job = selected_jobs
-        .iter()
-        .find(|job| suite_job_name(&job.name, suite) == "collect")
+    let collect_job = collect_job_for_suite(&selected_jobs, suite)
         .map(Ok)
         .unwrap_or_else(|| {
             retain_abnormal_job_logs(&diagnostic_jobs, provider_raw, &DiagnosticLogs::default())?;
@@ -2109,27 +2145,13 @@ fn load_run_context(
             base: configured.clone(),
             jobs: selected_jobs,
             job_pages,
-            collect_log: None,
+            retain_collect_logs: false,
+            collect_logs: Mutex::new(BTreeMap::new()),
             diagnostic_logs: DiagnosticLogs::default(),
         });
     }
     let collect_job_id = collect_job.id;
-    let logs_endpoint = format!("repos/CUBRID/cubrid/actions/jobs/{collect_job_id}/logs");
-    let output = match gh_job_log(&logs_endpoint) {
-        Ok(output) => output,
-        Err(error @ AppError::Input(_)) => return Err(error),
-        Err(error) if job_is_abnormal(collect_job) => {
-            write_string_if_absent(
-                &provider_raw.join(format!("github/job-{collect_job_id}-log-error.txt")),
-                &error.to_string(),
-            )?;
-            return Err(AppError::JobLevel(format!(
-                "collect job ended {} and its log is unavailable: {error}",
-                collect_job.conclusion.as_deref().unwrap_or("abnormally")
-            )));
-        }
-        Err(error) => return Err(error),
-    };
+    let output = fetch_collect_job_log(collect_job, provider_raw)?;
     write_string_immutable(
         &provider_raw.join("github/collect.log"),
         &sanitize_log(&String::from_utf8_lossy(&output)),
@@ -2158,23 +2180,53 @@ fn load_run_context(
     if !url.path().ends_with('/') {
         url.set_path(&format!("{}/", url.path()));
     }
+    let mut collect_logs = BTreeMap::new();
+    collect_logs.insert(collect_job_id, output);
     Ok(RunContext {
         base: url,
         jobs: selected_jobs,
         job_pages,
-        collect_log: Some(output),
+        retain_collect_logs: true,
+        collect_logs: Mutex::new(collect_logs),
         diagnostic_logs: DiagnosticLogs::default(),
     })
 }
 
-fn retain_run_context(context: &RunContext, provider_raw: &Path) -> Result<(), AppError> {
+fn retain_run_context(
+    context: &RunContext,
+    suite: &str,
+    provider_raw: &Path,
+) -> Result<(), AppError> {
     retain_job_pages(&context.job_pages, provider_raw)?;
-    if let Some(log) = &context.collect_log {
-        write_string_immutable(
-            &provider_raw.join("github/collect.log"),
-            &sanitize_log(&String::from_utf8_lossy(log)),
-        )?;
+    if !context.retain_collect_logs {
+        return Ok(());
     }
+    let Some(collect_job) = collect_job_for_suite(&context.jobs, suite) else {
+        return Ok(());
+    };
+    let cached = {
+        let logs = context
+            .collect_logs
+            .lock()
+            .map_err(|_| AppError::Remote("shared collect log cache lock poisoned".to_owned()))?;
+        logs.get(&collect_job.id).cloned()
+    };
+    let log = match cached {
+        Some(log) => log,
+        None => {
+            let output = fetch_collect_job_log(collect_job, provider_raw)?;
+            let mut logs = context.collect_logs.lock().map_err(|_| {
+                AppError::Remote("shared collect log cache lock poisoned".to_owned())
+            })?;
+            logs.entry(collect_job.id)
+                .or_insert_with(|| output.clone())
+                .clone()
+        }
+    };
+    write_string_immutable(
+        &provider_raw.join("github/collect.log"),
+        &sanitize_log(&String::from_utf8_lossy(&log)),
+    )?;
     Ok(())
 }
 
